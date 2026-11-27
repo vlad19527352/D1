@@ -1,0 +1,12 @@
+# зависимости и сборка
+app/node_modules/
+app/dist/
+app/.vite/
+*.tsbuildinfo
+
+# служебные файлы ОС и редакторов
+Thumbs.db
+desktop.ini
+.DS_Store
+.idea/
+.vscode/
