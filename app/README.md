@@ -43,3 +43,13 @@ src/
 5. Подключение LLM и инструменты агента.
 6. Сквозной контроль логики.
 7. Экспорт DOCX по ГОСТ, Markdown, JSON-бэкап.
+
+## Публикация на GitHub Pages
+
+Сайт: https://vlad19527352.github.io/D1/
+
+Сборка и деплой автоматические — workflow `.github/workflows/deploy.yml` на каждый push в `main`.
+Сборка для подпути выполняется командой `npm run build:pages` (`vite build --base=/D1/`),
+артефакт `app/dist` публикуется через GitHub Actions.
+
+Если Pages не публикуется, проверьте в Settings → Pages, что Source = **GitHub Actions**.
