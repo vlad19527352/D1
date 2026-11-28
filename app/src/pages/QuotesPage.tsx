@@ -1,43 +1,34 @@
 import { useState } from 'react';
-import { useLiveQuery } from 'dexie-react-hooks';
-import { db, newId } from '../db/db';
-import { Badge, Button, EmptyState } from '../components/ui';
+import { useProjectQuotes, useProjectSources } from '../db/queries';
+import { createQuote, deleteQuote } from '../db/ops';
+import { Badge, Button, EmptyState, SELECT_CLASS } from '../components/ui';
+import { errorMessage, sourceLabel } from '../lib/format';
+
+const COMPACT_INPUT_CLASS =
+  'rounded-md border border-ink-700 bg-ink-950 px-2 py-1.5 text-sm outline-none placeholder:text-slate-600';
 
 export function QuotesPage({ projectId }: { projectId: string }) {
   const [sourceId, setSourceId] = useState('');
   const [text, setText] = useState('');
   const [page, setPage] = useState('');
   const [tag, setTag] = useState('');
+  const [error, setError] = useState('');
 
-  const sources = useLiveQuery(
-    () => db.sources.where('projectId').equals(projectId).sortBy('authors'),
-    [projectId],
-  );
-
-  const quotes = useLiveQuery(
-    () => db.quotes.where('projectId').equals(projectId).reverse().sortBy('createdAt'),
-    [projectId],
-  );
+  const sources = useProjectSources(projectId);
+  const quotes = useProjectQuotes(projectId);
+  const chosenSourceId = sourceId || sources?.[0]?.id || '';
 
   const add = async () => {
-    if (!text.trim()) return;
-    const chosen = sourceId || sources?.[0]?.id;
-    if (!chosen) return;
-    await db.quotes.add({
-      id: newId(),
-      projectId,
-      sourceId: chosen,
-      page: page.trim(),
-      text: text.trim(),
-      translation: '',
-      tag: tag.trim(),
-      variantId: null,
-      claimId: null,
-      createdAt: Date.now(),
-    });
-    setText('');
-    setPage('');
-    setTag('');
+    if (!text.trim() || !chosenSourceId) return;
+    try {
+      await createQuote({ projectId, sourceId: chosenSourceId, text, page, tag });
+      setText('');
+      setPage('');
+      setTag('');
+      setError('');
+    } catch (e) {
+      setError(errorMessage(e));
+    }
   };
 
   if (sources && sources.length === 0) {
@@ -48,7 +39,7 @@ export function QuotesPage({ projectId }: { projectId: string }) {
     );
   }
 
-  const sourceById = new Map((sources ?? []).map((s) => [s.id, s]));
+  const sourceById = new Map((sources ?? []).map((source) => [source.id, source]));
 
   return (
     <div className="flex h-full min-h-0 gap-4">
@@ -57,14 +48,13 @@ export function QuotesPage({ projectId }: { projectId: string }) {
           <label className="block">
             <span className="mb-1 block text-xs uppercase tracking-wide text-slate-500">Источник</span>
             <select
-              value={sourceId || sources?.[0]?.id || ''}
+              value={chosenSourceId}
               onChange={(e) => setSourceId(e.target.value)}
-              className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-2 text-sm text-slate-100 outline-none"
+              className={`w-full ${SELECT_CLASS}`}
             >
-              {sources?.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.authors}
-                  {s.year ? `, ${s.year}` : ''} — {s.title.slice(0, 40)}
+              {sources?.map((source) => (
+                <option key={source.id} value={source.id}>
+                  {sourceLabel(source)} — {source.title.slice(0, 40)}
                 </option>
               ))}
             </select>
@@ -81,18 +71,19 @@ export function QuotesPage({ projectId }: { projectId: string }) {
               value={page}
               onChange={(e) => setPage(e.target.value)}
               placeholder="С. 42"
-              className="w-24 rounded-md border border-ink-700 bg-ink-950 px-2 py-1.5 text-sm outline-none"
+              className={`w-24 ${COMPACT_INPUT_CLASS}`}
             />
             <input
               value={tag}
               onChange={(e) => setTag(e.target.value)}
               placeholder="тег темы"
-              className="flex-1 rounded-md border border-ink-700 bg-ink-950 px-2 py-1.5 text-sm outline-none"
+              className={`flex-1 ${COMPACT_INPUT_CLASS}`}
             />
           </div>
           <Button variant="primary" onClick={add} className="w-full" disabled={!text.trim()}>
             Сохранить цитату
           </Button>
+          {error && <p className="text-xs text-rose-400">{error}</p>}
         </div>
         <p className="text-xs leading-relaxed text-slate-500">
           Автопроверка «цитата действительно есть в источнике» и привязка к абзацу — этап 4.
@@ -100,26 +91,19 @@ export function QuotesPage({ projectId }: { projectId: string }) {
       </div>
 
       <div className="min-h-0 flex-1 space-y-2 overflow-auto">
-        {quotes?.map((q) => {
-          const src = sourceById.get(q.sourceId);
-          return (
-            <div key={q.id} className="rounded-lg border border-ink-800 bg-ink-900/40 p-3">
-              <div className="mb-2 flex items-center gap-2 text-xs text-slate-500">
-                <Badge tone="info">{src ? `${src.authors}, ${src.year ?? 'б.г.'}` : 'источник удалён'}</Badge>
-                {q.page && <span>{q.page}</span>}
-                {q.tag && <span className="text-slate-400">#{q.tag}</span>}
-                <Button
-                  variant="danger"
-                  className="ml-auto"
-                  onClick={() => db.quotes.delete(q.id)}
-                >
-                  Удалить
-                </Button>
-              </div>
-              <p className="font-serif text-sm leading-6 text-slate-200">«{q.text}»</p>
+        {quotes?.map((quote) => (
+          <div key={quote.id} className="rounded-lg border border-ink-800 bg-ink-900/40 p-3">
+            <div className="mb-2 flex items-center gap-2 text-xs text-slate-500">
+              <Badge tone="info">{sourceLabel(sourceById.get(quote.sourceId))}</Badge>
+              {quote.page && <span>{quote.page}</span>}
+              {quote.tag && <span className="text-slate-400">#{quote.tag}</span>}
+              <Button variant="danger" className="ml-auto" onClick={() => void deleteQuote(quote.id)}>
+                Удалить
+              </Button>
             </div>
-          );
-        })}
+            <p className="font-serif text-sm leading-6 text-slate-200">«{quote.text}»</p>
+          </div>
+        ))}
         {quotes?.length === 0 && (
           <EmptyState title="Цитат пока нет">Добавьте выдержку из источника слева.</EmptyState>
         )}

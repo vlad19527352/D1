@@ -1,6 +1,8 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db';
+import { useProjectCounts } from '../db/queries';
 import { Badge, Button } from '../components/ui';
+import { formatDateTime } from '../lib/format';
 
 const RULES = [
   'Утверждения без подтверждающей цитаты',
@@ -12,31 +14,24 @@ const RULES = [
 ];
 
 export function LogicPage({ projectId }: { projectId: string }) {
-  const stats = useLiveQuery(async () => {
-    const [variants, claims, quotes, sources] = await Promise.all([
-      db.variants.where('projectId').equals(projectId).count(),
-      db.claims.where('projectId').equals(projectId).count(),
-      db.quotes.where('projectId').equals(projectId).count(),
-      db.sources.where('projectId').equals(projectId).count(),
-    ]);
-    return { variants, claims, quotes, sources };
-  }, [projectId]);
-
+  const counts = useProjectCounts(projectId);
   const runs = useLiveQuery(
     () => db.logicRuns.where('projectId').equals(projectId).reverse().sortBy('createdAt'),
     [projectId],
   );
 
+  const cards = [
+    ['Вариантов текста', counts?.variants],
+    ['Утверждений', counts?.claims],
+    ['Цитат', counts?.quotes],
+    ['Источников', counts?.sources],
+  ] as const;
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {[
-          ['Вариантов текста', stats?.variants],
-          ['Утверждений', stats?.claims],
-          ['Цитат', stats?.quotes],
-          ['Источников', stats?.sources],
-        ].map(([label, value]) => (
-          <div key={String(label)} className="rounded-lg border border-ink-800 bg-ink-900/40 p-4">
+        {cards.map(([label, value]) => (
+          <div key={label} className="rounded-lg border border-ink-800 bg-ink-900/40 p-4">
             <p className="text-xs uppercase tracking-wide text-slate-500">{label}</p>
             <p className="mt-1 text-2xl font-semibold text-slate-100">{value ?? '—'}</p>
           </div>
@@ -73,7 +68,7 @@ export function LogicPage({ projectId }: { projectId: string }) {
           <ul className="space-y-2">
             {runs.map((run) => (
               <li key={run.id} className="rounded-md border border-ink-800 px-3 py-2 text-sm">
-                <span className="text-slate-300">{new Date(run.createdAt).toLocaleString('ru-RU')}</span>
+                <span className="text-slate-300">{formatDateTime(run.createdAt)}</span>
                 <span className="ml-3 text-xs text-slate-500">{run.findings.length} находок</span>
               </li>
             ))}

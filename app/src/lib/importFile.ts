@@ -1,15 +1,12 @@
 const DOCX_EXT = ['.docx'];
 const TEXT_EXT = ['.txt', '.md', '.markdown'];
 
+export const IMPORT_ACCEPT = [...DOCX_EXT, ...TEXT_EXT].join(',');
+
 export interface ImportedText {
   text: string;
   fileName: string;
   paragraphs: number;
-}
-
-export function isSupportedFile(file: File): boolean {
-  const name = file.name.toLowerCase();
-  return [...DOCX_EXT, ...TEXT_EXT].some((ext) => name.endsWith(ext));
 }
 
 export async function readTextFile(file: File): Promise<ImportedText> {
