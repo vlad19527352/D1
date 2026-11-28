@@ -1,37 +1,42 @@
 import { db, newId } from './db';
 
-const LEGACY_SET = ['Введение', 'Глава 1', 'Глава 2', 'Заключение'];
+const MIGRATION_KEY = 'sw:cleanup-legacy-sections:v1';
+const LEGACY_TITLE = /^(введение|заключение|глава\s*\d+|новый раздел\s*\d+)$/i;
 
 /**
- * Удаляет стартовый набор разделов, созданный прежней версией автозаполнения.
- * Срабатывает только если набор совпадает целиком и все варианты пустые,
- * чтобы не тронуть разделы, которые пользователь создал сам.
+ * Одноразовая миграция: удаляет пустые разделы с типовыми названиями,
+ * которые создавала прежняя версия автозаполнения. Выполняется один раз,
+ * отметка хранится в localStorage, поэтому разделы, созданные пользователем
+ * позже, не затрагиваются.
  */
-async function cleanupLegacySeed(): Promise<void> {
-  const sections = await db.sections.toArray();
-  if (sections.length !== LEGACY_SET.length) return;
+async function cleanupLegacySections(): Promise<void> {
+  if (localStorage.getItem(MIGRATION_KEY)) return;
 
-  const titles = new Set(sections.map((s) => s.title.trim()));
-  if (titles.size !== LEGACY_SET.length) return;
-  if (!LEGACY_SET.every((title) => titles.has(title))) return;
+  const sections = await db.sections.toArray();
+  const removable: string[] = [];
 
   for (const section of sections) {
+    if (!LEGACY_TITLE.test(section.title.trim())) continue;
     const variants = await db.variants.where('sectionId').equals(section.id).toArray();
-    if (variants.some((v) => v.text.trim().length > 0)) return;
+    if (variants.some((v) => v.text.trim().length > 0)) continue;
+    removable.push(section.id);
   }
 
-  await db.transaction('rw', db.sections, db.variants, async () => {
-    const sectionIds = sections.map((s) => s.id);
-    const variantIds = await db.variants.where('sectionId').anyOf(sectionIds).primaryKeys();
-    await db.variants.bulkDelete(variantIds);
-    await db.sections.bulkDelete(sectionIds);
-  });
+  if (removable.length > 0) {
+    await db.transaction('rw', db.sections, db.variants, db.quotes, db.claims, async () => {
+      const variantIds = await db.variants.where('sectionId').anyOf(removable).primaryKeys();
+      await db.variants.bulkDelete(variantIds);
+      await db.sections.bulkDelete(removable);
+    });
+  }
+
+  localStorage.setItem(MIGRATION_KEY, String(Date.now()));
 }
 
 export async function ensureSeed(): Promise<string> {
   const existing = await db.projects.toCollection().first();
   if (existing) {
-    await cleanupLegacySeed();
+    await cleanupLegacySections();
     return existing.id;
   }
 
@@ -49,5 +54,6 @@ export async function ensureSeed(): Promise<string> {
     updatedAt: now,
   });
 
+  localStorage.setItem(MIGRATION_KEY, String(now));
   return projectId;
 }
