@@ -1,5 +1,4 @@
-import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from '../db/db';
+import { useProjectCounts } from '../db/queries';
 import { useUi, type TabKey } from '../store/ui';
 import { Badge } from './ui';
 
@@ -14,17 +13,7 @@ const TABS: { key: TabKey; label: string; hint: string }[] = [
 export function Sidebar({ projectId }: { projectId: string }) {
   const tab = useUi((s) => s.tab);
   const setTab = useUi((s) => s.setTab);
-
-  const counts = useLiveQuery(async () => {
-    const [sections, variants, sources, quotes, claims] = await Promise.all([
-      db.sections.where('projectId').equals(projectId).count(),
-      db.variants.where('projectId').equals(projectId).count(),
-      db.sources.where('projectId').equals(projectId).count(),
-      db.quotes.where('projectId').equals(projectId).count(),
-      db.claims.where('projectId').equals(projectId).count(),
-    ]);
-    return { sections, variants, sources, quotes, claims };
-  }, [projectId]);
+  const counts = useProjectCounts(projectId);
 
   const numbers: Record<TabKey, number | undefined> = {
     texts: counts?.sections,

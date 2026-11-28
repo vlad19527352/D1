@@ -1,4 +1,17 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react';
+import type {
+  ButtonHTMLAttributes,
+  InputHTMLAttributes,
+  ReactNode,
+  SelectHTMLAttributes,
+} from 'react';
+
+export const INPUT_CLASS =
+  'w-full rounded-md border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-accent/60';
+
+export const SELECT_CLASS =
+  'rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5 text-sm text-slate-200 outline-none';
+
+const FIELD_LABEL_CLASS = 'mb-1 block text-xs uppercase tracking-wide text-slate-500';
 
 export function Button({
   variant = 'ghost',
@@ -45,12 +58,25 @@ export function Field({
 }: InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: string }) {
   return (
     <label className={`block ${className}`}>
-      <span className="mb-1 block text-xs uppercase tracking-wide text-slate-500">{label}</span>
-      <input
-        {...props}
-        className="w-full rounded-md border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-accent/60"
-      />
+      <span className={FIELD_LABEL_CLASS}>{label}</span>
+      <input {...props} className={INPUT_CLASS} />
       {hint && <span className="mt-1 block text-xs text-slate-500">{hint}</span>}
+    </label>
+  );
+}
+
+export function SelectField({
+  label,
+  className = '',
+  children,
+  ...props
+}: SelectHTMLAttributes<HTMLSelectElement> & { label: string }) {
+  return (
+    <label className={`block ${className}`}>
+      <span className={FIELD_LABEL_CLASS}>{label}</span>
+      <select {...props} className={`w-full ${SELECT_CLASS}`}>
+        {children}
+      </select>
     </label>
   );
 }

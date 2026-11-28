@@ -5,12 +5,14 @@ import { ensureSeed } from './db/seed';
 import { useUi } from './store/ui';
 import { Sidebar } from './components/Sidebar';
 import { AssistantPanel } from './components/AssistantPanel';
+import { InlineEdit } from './components/InlineEdit';
 import { TextsPage } from './pages/TextsPage';
 import { SourcesPage } from './pages/SourcesPage';
 import { SearchPage } from './pages/SearchPage';
 import { QuotesPage } from './pages/QuotesPage';
 import { LogicPage } from './pages/LogicPage';
 import { Button } from './components/ui';
+import { errorMessage } from './lib/format';
 
 export default function App() {
   const [projectId, setProjectId] = useState<string | null>(null);
@@ -22,7 +24,7 @@ export default function App() {
   useEffect(() => {
     ensureSeed()
       .then(setProjectId)
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+      .catch((e: unknown) => setError(errorMessage(e)));
   }, []);
 
   const project = useLiveQuery(async () => {
@@ -41,8 +43,17 @@ export default function App() {
   }
 
   if (!projectId || !project) {
-    return <div className="flex h-full items-center justify-center text-sm text-slate-500">Загрузка…</div>;
+    return (
+      <div className="flex h-full items-center justify-center text-sm text-slate-500">Загрузка…</div>
+    );
   }
+
+  const saveProjectTitle = (value: string) => {
+    const title = value || project.title;
+    if (title !== project.title) {
+      void db.projects.update(project.id, { title, updatedAt: Date.now() });
+    }
+  };
 
   return (
     <div className="flex h-full">
@@ -52,19 +63,16 @@ export default function App() {
         <header className="flex items-center gap-4 border-b border-ink-800 px-6 py-3">
           <div className="min-w-0 flex-1">
             <p className="text-xs uppercase tracking-widest text-slate-500">Тема проекта</p>
-            <input
+            <InlineEdit
               key={project.id}
-              defaultValue={project.title}
-              onBlur={async (e) => {
-                const title = e.target.value.trim() || project.title;
-                if (title !== project.title) {
-                  await db.projects.update(project.id, { title, updatedAt: Date.now() });
-                }
-              }}
-              className="w-full truncate rounded border border-transparent bg-transparent px-1 text-base font-semibold text-slate-100 outline-none hover:border-ink-700 focus:border-accent/50"
+              value={project.title}
+              onCommit={saveProjectTitle}
+              className="w-full truncate text-base font-semibold text-slate-100"
             />
           </div>
-          <Button onClick={toggleAssistant}>{assistantOpen ? 'Скрыть ассистента' : 'Ассистент'}</Button>
+          <Button onClick={toggleAssistant}>
+            {assistantOpen ? 'Скрыть ассистента' : 'Ассистент'}
+          </Button>
         </header>
 
         <main className="flex min-h-0 flex-1">

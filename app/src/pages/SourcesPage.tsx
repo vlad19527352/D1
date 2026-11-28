@@ -1,20 +1,12 @@
 import { useState } from 'react';
-import { useLiveQuery } from 'dexie-react-hooks';
-import { db, newId } from '../db/db';
-import type { Source, SourceKind } from '../db/types';
-import { Badge, Button, Field } from '../components/ui';
+import { useCitedSourceIds, useProjectSources } from '../db/queries';
+import type { SourceKind } from '../db/types';
+import { createSource, deleteSourceCascade } from '../db/ops';
+import { Badge, Button, Field, SelectField } from '../components/ui';
+import { errorMessage } from '../lib/format';
+import { SOURCE_KIND_LABEL } from '../lib/labels';
 
-const KIND_LABEL: Record<SourceKind, string> = {
-  article: 'статья',
-  book: 'книга',
-  chapter: 'глава',
-  thesis: 'диссертация',
-  conference: 'конференция',
-  report: 'отчёт',
-  web: 'веб-источник',
-};
-
-const EMPTY = {
+const EMPTY_FORM = {
   authors: '',
   year: '',
   title: '',
@@ -26,51 +18,28 @@ const EMPTY = {
 };
 
 export function SourcesPage({ projectId }: { projectId: string }) {
-  const [form, setForm] = useState(EMPTY);
+  const [form, setForm] = useState(EMPTY_FORM);
   const [error, setError] = useState('');
 
-  const sources = useLiveQuery(
-    () => db.sources.where('projectId').equals(projectId).reverse().sortBy('createdAt'),
-    [projectId],
-  );
+  const sources = useProjectSources(projectId);
+  const citedIds = useCitedSourceIds(projectId);
+
+  const updateField = <K extends keyof typeof EMPTY_FORM>(key: K, value: (typeof EMPTY_FORM)[K]) =>
+    setForm((current) => ({ ...current, [key]: value }));
 
   const add = async () => {
     if (!form.title.trim() || !form.authors.trim()) {
       setError('Нужны хотя бы авторы и название.');
       return;
     }
-    const source: Source = {
-      id: newId(),
-      projectId,
-      authors: form.authors.trim(),
-      year: form.year ? Number(form.year) : null,
-      title: form.title.trim(),
-      container: form.container.trim(),
-      doi: form.doi.trim(),
-      url: form.url.trim(),
-      kind: form.kind,
-      language: form.language,
-      verification: 'unverified',
-      bibtex: '',
-      notes: '',
-      createdAt: Date.now(),
-    };
-    await db.sources.add(source);
-    setForm(EMPTY);
-    setError('');
+    try {
+      await createSource(projectId, form);
+      setForm(EMPTY_FORM);
+      setError('');
+    } catch (e) {
+      setError(errorMessage(e));
+    }
   };
-
-  const remove = async (id: string) => {
-    await db.transaction('rw', db.sources, db.quotes, async () => {
-      await db.quotes.where('sourceId').equals(id).delete();
-      await db.sources.delete(id);
-    });
-  };
-
-  const usedIds = useLiveQuery(async () => {
-    const quotes = await db.quotes.where('projectId').equals(projectId).toArray();
-    return new Set(quotes.map((q) => q.sourceId));
-  }, [projectId]);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
@@ -79,54 +48,51 @@ export function SourcesPage({ projectId }: { projectId: string }) {
           <Field
             label="Авторы"
             value={form.authors}
-            onChange={(e) => setForm({ ...form, authors: e.target.value })}
+            onChange={(e) => updateField('authors', e.target.value)}
             placeholder="Иванов И. И., Петров П. П."
             className="col-span-2"
           />
           <Field
             label="Год"
             value={form.year}
-            onChange={(e) => setForm({ ...form, year: e.target.value })}
+            onChange={(e) => updateField('year', e.target.value)}
             placeholder="2024"
           />
-          <label className="block">
-            <span className="mb-1 block text-xs uppercase tracking-wide text-slate-500">Тип</span>
-            <select
-              value={form.kind}
-              onChange={(e) => setForm({ ...form, kind: e.target.value as SourceKind })}
-              className="w-full rounded-md border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-slate-100 outline-none"
-            >
-              {Object.entries(KIND_LABEL).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SelectField
+            label="Тип"
+            value={form.kind}
+            onChange={(e) => updateField('kind', e.target.value as SourceKind)}
+          >
+            {Object.entries(SOURCE_KIND_LABEL).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </SelectField>
           <Field
             label="Название"
             value={form.title}
-            onChange={(e) => setForm({ ...form, title: e.target.value })}
+            onChange={(e) => updateField('title', e.target.value)}
             placeholder="Название публикации"
             className="col-span-2"
           />
           <Field
             label="Журнал / издание"
             value={form.container}
-            onChange={(e) => setForm({ ...form, container: e.target.value })}
+            onChange={(e) => updateField('container', e.target.value)}
             className="col-span-2"
           />
           <Field
             label="DOI"
             value={form.doi}
-            onChange={(e) => setForm({ ...form, doi: e.target.value })}
+            onChange={(e) => updateField('doi', e.target.value)}
             placeholder="10.xxxx/xxxxx"
             className="col-span-2"
           />
           <Field
             label="URL"
             value={form.url}
-            onChange={(e) => setForm({ ...form, url: e.target.value })}
+            onChange={(e) => updateField('url', e.target.value)}
             placeholder="https://"
             className="col-span-2"
           />
@@ -153,25 +119,28 @@ export function SourcesPage({ projectId }: { projectId: string }) {
             </tr>
           </thead>
           <tbody>
-            {sources?.map((s) => (
-              <tr key={s.id} className="border-t border-ink-800/70 hover:bg-ink-900/40">
-                <td className="max-w-[220px] truncate px-3 py-2 text-slate-300" title={s.authors}>
-                  {s.authors}
-                  {s.year ? `, ${s.year}` : ''}
+            {sources?.map((source) => (
+              <tr key={source.id} className="border-t border-ink-800/70 hover:bg-ink-900/40">
+                <td className="max-w-[220px] truncate px-3 py-2 text-slate-300" title={source.authors}>
+                  {source.authors}
+                  {source.year ? `, ${source.year}` : ''}
                 </td>
-                <td className="max-w-[320px] px-3 py-2 text-slate-200">{s.title}</td>
-                <td className="max-w-[200px] truncate px-3 py-2 text-slate-400" title={s.container}>
-                  {s.container || '—'}
+                <td className="max-w-[320px] px-3 py-2 text-slate-200">{source.title}</td>
+                <td
+                  className="max-w-[200px] truncate px-3 py-2 text-slate-400"
+                  title={source.container}
+                >
+                  {source.container || '—'}
                 </td>
                 <td className="px-3 py-2 text-slate-400">
-                  {s.doi ? (
+                  {source.doi ? (
                     <a
-                      href={`https://doi.org/${s.doi}`}
+                      href={`https://doi.org/${source.doi}`}
                       target="_blank"
                       rel="noreferrer"
                       className="text-accent hover:underline"
                     >
-                      {s.doi}
+                      {source.doi}
                     </a>
                   ) : (
                     '—'
@@ -179,12 +148,12 @@ export function SourcesPage({ projectId }: { projectId: string }) {
                 </td>
                 <td className="px-3 py-2">
                   <div className="flex gap-1">
-                    <Badge tone="neutral">{KIND_LABEL[s.kind]}</Badge>
-                    {usedIds?.has(s.id) && <Badge tone="ok">цитируется</Badge>}
+                    <Badge tone="neutral">{SOURCE_KIND_LABEL[source.kind]}</Badge>
+                    {citedIds?.has(source.id) && <Badge tone="ok">цитируется</Badge>}
                   </div>
                 </td>
                 <td className="px-3 py-2 text-right">
-                  <Button variant="danger" onClick={() => remove(s.id)}>
+                  <Button variant="danger" onClick={() => void deleteSourceCascade(source.id)}>
                     Удалить
                   </Button>
                 </td>
