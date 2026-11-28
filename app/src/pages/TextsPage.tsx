@@ -25,6 +25,7 @@ export function TextsPage({ projectId }: { projectId: string }) {
   const [importAsSection, setImportAsSection] = useState(false);
   const [importError, setImportError] = useState('');
   const fileInput = useRef<HTMLInputElement | null>(null);
+  const titleRef = useRef<HTMLInputElement | null>(null);
   const sections = useLiveQuery(
     () => db.sections.where('projectId').equals(projectId).sortBy('order'),
     [projectId],
@@ -52,37 +53,62 @@ export function TextsPage({ projectId }: { projectId: string }) {
 
   const section = sections?.find((s) => s.id === sectionId) ?? null;
 
+  useEffect(() => {
+    if (section && !section.title) titleRef.current?.focus();
+  }, [section]);
+
   const addSection = async () => {
-    if (!sections) return;
-    const id = newId();
-    const now = Date.now();
-    await db.sections.add({
-      id,
-      projectId,
-      parentId: null,
-      title: `Новый раздел ${sections.length + 1}`,
-      order: sections.length,
-      createdAt: now,
-    });
-    await db.variants.add({
-      id: newId(),
-      projectId,
-      sectionId: id,
-      version: 1,
-      text: '',
-      status: 'draft',
-      model: '',
-      prompt: '',
-      parentVariantId: null,
-      createdAt: now,
-      updatedAt: now,
-    });
-    setActiveSectionId(id);
-    setActiveVariantId(null);
+    if (!sections || busy) return;
+    setBusy(true);
+    try {
+      const id = newId();
+      const now = Date.now();
+      await db.sections.add({
+        id,
+        projectId,
+        parentId: null,
+        title: '',
+        order: sections.length,
+        createdAt: now,
+      });
+      await db.variants.add({
+        id: newId(),
+        projectId,
+        sectionId: id,
+        version: 1,
+        text: '',
+        status: 'draft',
+        model: '',
+        prompt: '',
+        parentVariantId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      setActiveSectionId(id);
+      setActiveVariantId(null);
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const createVersion = async () => {
-    if (!variant || busy) return;
+  const removeSection = async (id: string) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await db.transaction('rw', db.sections, db.variants, db.quotes, db.claims, async () => {
+        await db.variants.where('sectionId').equals(id).delete();
+        await db.sections.delete(id);
+      });
+      if (sectionId === id) {
+        setActiveSectionId(null);
+        setActiveVariantId(null);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createVersion = async () => {    if (!variant || busy) return;
     setBusy(true);
     try {
       const existing = await db.variants.where('sectionId').equals(variant.sectionId).toArray();
@@ -104,7 +130,7 @@ export function TextsPage({ projectId }: { projectId: string }) {
     }
   };
 
-  const importFile = async (file: File) => {
+  const importFile = async (file: File, forceAsSection = false) => {
     if (busy) return;
     setBusy(true);
     setImportError('');
@@ -116,7 +142,7 @@ export function TextsPage({ projectId }: { projectId: string }) {
       }
       const now = Date.now();
 
-      if (importAsSection) {
+      if (forceAsSection || importAsSection) {
         const order = (sections ?? []).reduce((max, s) => Math.max(max, s.order), -1) + 1;
         const sectionIdNew = newId();
         await db.sections.add({
@@ -180,11 +206,31 @@ export function TextsPage({ projectId }: { projectId: string }) {
   if (!sections) return <div className="p-6 text-sm text-slate-500">Загрузка…</div>;
   if (sections.length === 0) {
     return (
-      <EmptyState title="Разделов пока нет">
-        <Button variant="primary" onClick={addSection}>
-          Создать первый раздел
-        </Button>
-      </EmptyState>
+      <div className="flex h-full flex-col items-center justify-center gap-4">
+        <EmptyState title="Разделов пока нет">
+          Создайте раздел и введите его название или загрузите готовый текст файлом — раздел
+          появится автоматически.
+        </EmptyState>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <Button variant="primary" onClick={addSection} disabled={busy}>
+            Создать раздел
+          </Button>
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".docx,.txt,.md,.markdown"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void importFile(file, true);
+            }}
+          />
+          <Button onClick={() => fileInput.current?.click()} disabled={busy}>
+            Загрузить текст
+          </Button>
+        </div>
+        {importError && <p className="text-xs text-rose-400">{importError}</p>}
+      </div>
     );
   }
 
@@ -199,21 +245,33 @@ export function TextsPage({ projectId }: { projectId: string }) {
         </div>
         <div className="space-y-1 overflow-auto">
           {sections.map((s) => (
-            <button
+            <div
               key={s.id}
-              onClick={() => {
-                setActiveSectionId(s.id);
-                setActiveVariantId(null);
-              }}
-              className={`w-full truncate rounded-md px-3 py-2 text-left text-sm transition-colors ${
-                s.id === sectionId
-                  ? 'bg-ink-800 text-slate-100'
-                  : 'text-slate-400 hover:bg-ink-800/50'
+              className={`group flex items-center rounded-md transition-colors ${
+                s.id === sectionId ? 'bg-ink-800' : 'hover:bg-ink-800/50'
               }`}
-              title={s.title}
             >
-              {s.title}
-            </button>
+              <button
+                onClick={() => {
+                  setActiveSectionId(s.id);
+                  setActiveVariantId(null);
+                }}
+                className={`min-w-0 flex-1 truncate px-3 py-2 text-left text-sm ${
+                  s.id === sectionId ? 'text-slate-100' : 'text-slate-400'
+                }`}
+                title={s.title || 'Без названия'}
+              >
+                {s.title || 'Без названия'}
+              </button>
+              <button
+                onClick={() => removeSection(s.id)}
+                aria-label="Удалить раздел"
+                title="Удалить раздел"
+                className="mr-1 shrink-0 rounded px-1.5 py-1 text-xs text-slate-600 hover:bg-rose-500/10 hover:text-rose-400"
+              >
+                ✕
+              </button>
+            </div>
           ))}
         </div>
       </div>
@@ -222,12 +280,11 @@ export function TextsPage({ projectId }: { projectId: string }) {
         {section && (
           <input
             key={section.id}
-            defaultValue={section.title}
-            onBlur={async (e) => {
-              const title = e.target.value.trim() || section.title;
-              if (title !== section.title) await db.sections.update(section.id, { title });
-            }}
-            className="w-full rounded-md border border-transparent bg-transparent px-1 py-1 text-xl font-semibold text-slate-100 outline-none hover:border-ink-700 focus:border-accent/50"
+            ref={titleRef}
+            value={section.title ?? ''}
+            onChange={(e) => db.sections.update(section.id, { title: e.target.value })}
+            placeholder="Название раздела"
+            className="w-full rounded-md border border-transparent bg-transparent px-1 py-1 text-xl font-semibold text-slate-100 outline-none placeholder:text-slate-600 hover:border-ink-700 focus:border-accent/50"
           />
         )}
 
