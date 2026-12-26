@@ -193,7 +193,7 @@ function SectionList({
   onAdd: () => void;
 }) {
   return (
-    <div className="flex w-56 shrink-0 flex-col">
+    <div className="flex w-44 shrink-0 flex-col">
       <div className="mb-2 flex items-center justify-between">
         <p className="text-xs uppercase tracking-wide text-slate-500">Разделы</p>
         <Button onClick={onAdd} disabled={busy} aria-label="Добавить раздел">

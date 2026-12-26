@@ -35,7 +35,7 @@ export function Sidebar({ projectId }: { projectId: string }) {
   };
 
   return (
-    <aside className="flex w-44 shrink-0 flex-col border-r border-ink-800 bg-ink-900/60">
+    <aside className="flex w-36 shrink-0 flex-col border-r border-ink-800 bg-ink-900/60">
       <div className="border-b border-ink-800 px-3 py-3">
         <p className="text-[10px] uppercase tracking-widest text-slate-500">Рабочее место</p>
         <p className="mt-0.5 text-sm font-semibold text-slate-100">Научный текст</p>

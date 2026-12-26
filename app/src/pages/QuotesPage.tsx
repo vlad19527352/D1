@@ -43,7 +43,7 @@ export function QuotesPage({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex h-full min-h-0 gap-4">
-      <div className="flex w-80 shrink-0 flex-col gap-3">
+      <div className="flex w-64 shrink-0 flex-col gap-3">
         <div className="space-y-2 rounded-lg border border-ink-800 bg-ink-900/40 p-4">
           <label className="block">
             <span className="mb-1 block text-xs uppercase tracking-wide text-slate-500">Источник</span>
