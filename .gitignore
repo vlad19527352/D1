@@ -10,3 +10,12 @@ desktop.ini
 .DS_Store
 .idea/
 .vscode/
+
+# тексты диссертации и результаты аудита — в публичный репозиторий не попадают
+*.docx
+*.doc
+*.pdf
+диссер.txt
+output/
+data/*
+!data/dissertation_plan.json
