@@ -20,6 +20,10 @@ export interface Section {
   title: string;
   order: number;
   createdAt: number;
+  /** Время последнего изменения текста раздела (шлюз логической проверки). */
+  contentUpdatedAt?: number;
+  /** Время последней логической проверки раздела. */
+  checkedAt?: number;
 }
 
 export interface TextVariant {
@@ -73,6 +77,14 @@ export interface Quote {
 export type ClaimKind = 'thesis' | 'argument' | 'fact' | 'counterargument';
 export type ClaimStatus = 'unverified' | 'supported' | 'unsupported' | 'contradicted';
 
+/** Тип связи между утверждениями (ребро графа аргументации). */
+export type ClaimLinkRelation = 'supports' | 'refines' | 'contradicts' | 'follows';
+
+export interface ClaimLink {
+  targetId: Id;
+  relation: ClaimLinkRelation;
+}
+
 export interface Claim {
   id: Id;
   projectId: Id;
@@ -82,6 +94,32 @@ export interface Claim {
   quoteIds: Id[];
   status: ClaimStatus;
   createdAt: number;
+  /** Раздел, к которому относится утверждение (если привязано). */
+  sectionId?: Id | null;
+  /** Номер абзаца внутри раздела (если известен). */
+  paragraph?: number | null;
+  /** Связи с другими утверждениями. */
+  links?: ClaimLink[];
+}
+
+/** Контракт раздела: что раздел обязан раскрыть и как связан с другими. */
+export interface SectionContract {
+  id: Id;
+  projectId: Id;
+  sectionId: Id;
+  /** Цель раздела. */
+  goal: string;
+  /** Главный тезис раздела. */
+  thesis: string;
+  /** Обещания раздела: что он обязуется раскрыть. */
+  promises: string[];
+  /** Термины, которые раздел вводит или использует. */
+  terms: string[];
+  /** Разделы, на которые этот раздел опирается (id разделов). */
+  dependsOn: Id[];
+  /** Признак: раздел утверждён научным руководителем. */
+  approved: boolean;
+  updatedAt: number;
 }
 
 export type FindingSeverity = 'info' | 'warn' | 'error';
@@ -92,14 +130,114 @@ export interface LogicFinding {
   rule: string;
   sectionId: Id | null;
   variantId: Id | null;
+  claimId?: Id | null;
   message: string;
   excerpt: string;
 }
+
+/** Что запустило прогон: ручная кнопка или изменение текста (шлюз). */
+export type LogicRunTrigger = 'manual' | 'change';
 
 export interface LogicRun {
   id: Id;
   projectId: Id;
   createdAt: number;
   scope: string;
+  trigger?: LogicRunTrigger;
   findings: LogicFinding[];
+}
+
+/** Вид замечания при сверке ссылок и списка литературы. */
+export type CheckIssueKind = 'broken_link' | 'ambiguous_link' | 'unused_source';
+
+/** Состояние ручного разбора замечания. */
+export type CheckIssueStatus = 'open' | 'resolved' | 'ignored';
+
+/** Краткая ссылка на запись списка литературы. */
+export interface BibEntryRef {
+  index: number;
+  text: string;
+  category: string;
+  markers: string[];
+  urls: string[];
+}
+
+/** Замечание сверки: ссылка без источника, неоднозначная ссылка или источник без ссылок. */
+export interface CheckIssue {
+  id: Id;
+  projectId: Id;
+  runId: Id;
+  kind: CheckIssueKind;
+  section: string;
+  paragraph: number | null;
+  shown: string;
+  number: number | null;
+  url: string;
+  context: string;
+  reason: string;
+  candidates: BibEntryRef[];
+  entryIndex: number | null;
+  status: CheckIssueStatus;
+  note: string;
+  createdAt: number;
+}
+
+/** Результат одной загрузки данных сверки. */
+export interface CheckRun {
+  id: Id;
+  projectId: Id;
+  fileName: string;
+  summary: Record<string, unknown>;
+  sources: BibEntryRef[];
+  createdAt: number;
+}
+
+// ---------------------------------------------------------------------------
+// Ассистент (LLM)
+// ---------------------------------------------------------------------------
+
+export type AssistantProvider = 'openai' | 'openrouter' | 'anthropic' | 'custom';
+
+/** Настройки подключения модели. Ключ хранится только в этом браузере (IndexedDB). */
+export interface AssistantSettings {
+  id: 'assistant';
+  provider: AssistantProvider;
+  model: string;
+  apiKey: string;
+  baseUrl: string;
+  temperature: number;
+  maxTokens: number;
+  /** Ключи по провайдерам — чтобы переключение не теряло введённый ключ. */
+  keys?: Partial<Record<AssistantProvider, string>>;
+  /**
+   * Нужен ли LLM-критик в шлюзе логической целостности.
+   * По умолчанию false: шлюз работает только на правилах (без вызовов модели).
+   */
+  criticEnabled: boolean;
+  updatedAt: number;
+}
+
+export type AssistantAction =
+  | 'generate_section'
+  | 'rewrite_paragraph'
+  | 'pick_quotes'
+  | 'critique'
+  | 'extract_claims';
+
+export type AssistantRunStatus = 'done' | 'error' | 'cancelled';
+
+/** История обращений к модели: что отправили, что получили, что применили. */
+export interface AssistantRun {
+  id: Id;
+  projectId: Id;
+  sectionId: Id | null;
+  action: AssistantAction;
+  model: string;
+  prompt: string;
+  response: string;
+  status: AssistantRunStatus;
+  error: string;
+  tokens: { prompt: number; completion: number } | null;
+  appliedVariantId: Id | null;
+  createdAt: number;
 }

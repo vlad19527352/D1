@@ -1,12 +1,27 @@
 const DOCX_EXT = ['.docx'];
 const TEXT_EXT = ['.txt', '.md', '.markdown'];
+const JSON_EXT = ['.json'];
 
 export const IMPORT_ACCEPT = [...DOCX_EXT, ...TEXT_EXT].join(',');
+export const JSON_ACCEPT = JSON_EXT.join(',');
 
 export interface ImportedText {
   text: string;
   fileName: string;
   paragraphs: number;
+}
+
+/** Читает JSON-файл (например, link_issues.json) и возвращает разобранный объект. */
+export async function readJsonFile<T>(file: File): Promise<T> {
+  if (!file.name.toLowerCase().endsWith('.json')) {
+    throw new Error('Нужен файл .json');
+  }
+  const raw = await file.text();
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    throw new Error('Не удалось разобрать JSON.');
+  }
 }
 
 export async function readTextFile(file: File): Promise<ImportedText> {

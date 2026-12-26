@@ -16,6 +16,7 @@ import { FilePicker } from '../components/FilePicker';
 import { InlineEdit } from '../components/InlineEdit';
 import { readTextFile, sectionTitleFromFile } from '../lib/importFile';
 import { errorMessage, textStats } from '../lib/format';
+import { needsRecheck } from '../lib/logic';
 import { VARIANT_STATUS_LABEL, VARIANT_STATUS_TONE } from '../lib/labels';
 
 const EMPTY_SECTIONS_HINT =
@@ -156,6 +157,7 @@ export function TextsPage({ projectId }: { projectId: string }) {
           variants={variants ?? []}
           variant={variant}
           busy={busy}
+          needsRecheckFlag={section ? needsRecheck(section) : false}
           importAsSection={importAsSection}
           onImportAsSectionChange={setImportAsSection}
           onSelectVariant={setActiveVariantId}
@@ -210,9 +212,9 @@ function SectionList({
             >
               <button
                 onClick={() => onSelect(section.id)}
-                className={`min-w-0 flex-1 truncate px-3 py-2 text-left text-sm ${
-                  active ? 'text-slate-100' : 'text-slate-400'
-                }`}
+                className={`min-w-0 flex-1 truncate py-2 text-left text-sm ${
+                  section.parentId ? 'pl-6 pr-3' : 'px-3'
+                } ${active ? 'text-slate-100' : 'text-slate-400'}`}
                 title={section.title || 'Без названия'}
               >
                 {section.title || 'Без названия'}
@@ -238,6 +240,7 @@ function VariantToolbar({
   variants,
   variant,
   busy,
+  needsRecheckFlag,
   importAsSection,
   onImportAsSectionChange,
   onSelectVariant,
@@ -247,6 +250,7 @@ function VariantToolbar({
   variants: TextVariant[];
   variant: TextVariant | null;
   busy: boolean;
+  needsRecheckFlag: boolean;
   importAsSection: boolean;
   onImportAsSectionChange: (value: boolean) => void;
   onSelectVariant: (id: string) => void;
@@ -276,6 +280,7 @@ function VariantToolbar({
       {variant && (
         <Badge tone={VARIANT_STATUS_TONE[variant.status]}>{VARIANT_STATUS_LABEL[variant.status]}</Badge>
       )}
+      {needsRecheckFlag && <Badge tone="warn">нужна проверка</Badge>}
       {variant?.importedFrom && <Badge tone="info">импорт: {variant.importedFrom}</Badge>}
 
       <div className="ml-auto flex items-center gap-2">

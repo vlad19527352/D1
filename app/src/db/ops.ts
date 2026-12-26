@@ -1,14 +1,39 @@
 import { db } from './db';
 import {
+  makeAssistantRun,
+  makeAssistantSettings,
+  makeCheckIssue,
+  makeCheckRun,
+  makeClaim,
+  makeContract,
+  makeLogicRun,
   makeQuote,
   makeSection,
   makeSource,
   makeVariant,
   nextOrderOf,
   nextVersionOf,
+  type AssistantRunInit,
+  type ClaimInit,
   type SourceDraft,
 } from './factories';
-import type { Section, Source, TextVariant } from './types';
+import { evaluateLogic } from '../lib/logic';
+import type {
+  AssistantRun,
+  AssistantSettings,
+  BibEntryRef,
+  CheckIssue,
+  CheckIssueKind,
+  Claim,
+  ClaimKind,
+  LogicRun,
+  LogicRunTrigger,
+  Project,
+  Section,
+  SectionContract,
+  Source,
+  TextVariant,
+} from './types';
 
 export interface NewSectionInit {
   title?: string;
@@ -23,6 +48,7 @@ export async function createSection(
 ): Promise<{ section: Section; variant: TextVariant }> {
   const sections = await db.sections.where('projectId').equals(projectId).toArray();
   const section = makeSection(projectId, nextOrderOf(sections), init.title ?? '');
+  section.contentUpdatedAt = Date.now();
   const variant = makeVariant({
     projectId,
     sectionId: section.id,
@@ -49,6 +75,7 @@ export async function createNextVariant(source: TextVariant): Promise<TextVarian
     parentVariantId: source.id,
   });
   await db.variants.add(variant);
+  await touchSectionContent(source.sectionId);
   return variant;
 }
 
@@ -63,11 +90,19 @@ export async function createVariantFromText(params: {
   const variants = await db.variants.where('sectionId').equals(params.sectionId).toArray();
   const variant = makeVariant({ ...params, version: nextVersionOf(variants) });
   await db.variants.add(variant);
+  await touchSectionContent(params.sectionId);
   return variant;
 }
 
 export async function saveVariantText(variantId: string, text: string): Promise<void> {
+  const variant = await db.variants.get(variantId);
   await db.variants.update(variantId, { text, updatedAt: Date.now() });
+  if (variant) await touchSectionContent(variant.sectionId);
+}
+
+/** Отмечает, что текст раздела изменился: шлюз потребует повторной проверки. */
+export async function touchSectionContent(sectionId: string): Promise<void> {
+  await db.sections.update(sectionId, { contentUpdatedAt: Date.now() });
 }
 
 export async function updateVariantStatus(
@@ -82,10 +117,26 @@ export async function saveSectionTitle(sectionId: string, title: string): Promis
 }
 
 export async function deleteSectionCascade(sectionId: string): Promise<void> {
-  await db.transaction('rw', db.sections, db.variants, db.quotes, db.claims, async () => {
-    await db.variants.where('sectionId').equals(sectionId).delete();
-    await db.sections.delete(sectionId);
-  });
+  await db.transaction(
+    'rw',
+    db.sections,
+    db.variants,
+    db.quotes,
+    db.claims,
+    db.contracts,
+    async () => {
+      await db.variants.where('sectionId').equals(sectionId).delete();
+      await db.contracts.where('sectionId').equals(sectionId).delete();
+      // Утверждения удалённого раздела остаются в реестре, но теряют привязку.
+      const allClaims = await db.claims.toArray();
+      await db.claims.bulkPut(
+        allClaims
+          .filter((claim) => claim.sectionId === sectionId)
+          .map((claim) => ({ ...claim, sectionId: null })),
+      );
+      await db.sections.delete(sectionId);
+    },
+  );
 }
 
 export async function createSource(projectId: string, draft: SourceDraft): Promise<Source> {
@@ -114,4 +165,368 @@ export async function createQuote(params: {
 
 export async function deleteQuote(quoteId: string): Promise<void> {
   await db.quotes.delete(quoteId);
+}
+
+// ---------------------------------------------------------------------------
+// Сверка ссылок и списка литературы
+// ---------------------------------------------------------------------------
+
+/** Сырые данные замечания из link_issues.json. */
+interface RawIssue {
+  section?: string;
+  paragraph?: number | null;
+  shown?: string;
+  number?: number | null;
+  url?: string;
+  context?: string;
+  reason?: string;
+  found?: BibEntryRef[];
+  index?: number;
+  text?: string;
+  category?: string;
+  markers?: string[];
+  urls?: string[];
+}
+
+export interface LinkIssuesPayload {
+  summary?: Record<string, unknown>;
+  broken_links?: RawIssue[];
+  ambiguous_links?: RawIssue[];
+  unused_sources?: RawIssue[];
+  used_sources?: RawIssue[];
+}
+
+function toEntryRef(raw: RawIssue): BibEntryRef {
+  return {
+    index: Number(raw.index ?? 0),
+    text: String(raw.text ?? ''),
+    category: String(raw.category ?? ''),
+    markers: Array.isArray(raw.markers) ? raw.markers : [],
+    urls: Array.isArray(raw.urls) ? raw.urls : [],
+  };
+}
+
+/**
+ * Загружает результат сверки (link_issues.json) в локальную базу.
+ * Предыдущая сверка проекта заменяется целиком.
+ */
+export async function importLinkCheck(
+  projectId: string,
+  payload: LinkIssuesPayload,
+  fileName: string,
+): Promise<void> {
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('Файл сверки имеет неверный формат.');
+  }
+
+  const broken = Array.isArray(payload.broken_links) ? payload.broken_links : [];
+  const ambiguous = Array.isArray(payload.ambiguous_links) ? payload.ambiguous_links : [];
+  const unused = Array.isArray(payload.unused_sources) ? payload.unused_sources : [];
+  const used = Array.isArray(payload.used_sources) ? payload.used_sources : [];
+
+  if (broken.length === 0 && ambiguous.length === 0 && unused.length === 0) {
+    throw new Error('В файле нет замечаний сверки: проверьте, что выбран link_issues.json.');
+  }
+
+  // Полный перечень записей списка: используемые + неиспользуемые.
+  const sourcesByIndex = new Map<number, BibEntryRef>();
+  for (const raw of [...used, ...unused]) {
+    const ref = toEntryRef(raw);
+    if (ref.index > 0 && !sourcesByIndex.has(ref.index)) {
+      sourcesByIndex.set(ref.index, ref);
+    }
+  }
+  const sources = [...sourcesByIndex.values()].sort((a, b) => a.index - b.index);
+
+  const run = makeCheckRun({
+    projectId,
+    fileName,
+    summary: payload.summary ?? {},
+    sources,
+  });
+
+  const issues = [
+    ...broken.map((raw) =>
+      makeCheckIssue({
+        projectId,
+        runId: run.id,
+        kind: 'broken_link' as CheckIssueKind,
+        section: raw.section ?? '',
+        paragraph: raw.paragraph ?? null,
+        shown: raw.shown ?? '',
+        number: raw.number ?? null,
+        url: raw.url ?? '',
+        context: raw.context ?? '',
+        reason: raw.reason ?? '',
+        candidates: (raw.found ?? []).map(toEntryRef),
+      }),
+    ),
+    ...ambiguous.map((raw) =>
+      makeCheckIssue({
+        projectId,
+        runId: run.id,
+        kind: 'ambiguous_link' as CheckIssueKind,
+        section: raw.section ?? '',
+        paragraph: raw.paragraph ?? null,
+        shown: raw.shown ?? '',
+        number: raw.number ?? null,
+        url: raw.url ?? '',
+        context: raw.context ?? '',
+        reason: raw.reason ?? '',
+        candidates: (raw.found ?? []).map(toEntryRef),
+      }),
+    ),
+    ...unused.map((raw) =>
+      makeCheckIssue({
+        projectId,
+        runId: run.id,
+        kind: 'unused_source' as CheckIssueKind,
+        entryIndex: raw.index ?? null,
+        context: raw.text ?? '',
+        reason: raw.reason ?? '',
+        candidates: [],
+      }),
+    ),
+  ];
+
+  await db.transaction('rw', db.checkRuns, db.checks, async () => {
+    const oldRuns = await db.checkRuns.where('projectId').equals(projectId).primaryKeys();
+    await db.checks.where('projectId').equals(projectId).delete();
+    await db.checkRuns.bulkDelete(oldRuns);
+    await db.checkRuns.add(run);
+    await db.checks.bulkAdd(issues);
+  });
+}
+
+export async function updateCheckIssue(
+  issueId: string,
+  patch: Partial<Pick<CheckIssue, 'status' | 'note' | 'entryIndex'>>,
+): Promise<void> {
+  await db.checks.update(issueId, patch);
+}
+
+/** Ручной разбор: замечание считается разобранным, при необходимости с привязкой к записи. */
+export async function resolveCheckIssue(
+  issueId: string,
+  entryIndex?: number | null,
+): Promise<void> {
+  await db.checks.update(issueId, {
+    status: 'resolved',
+    ...(entryIndex !== undefined ? { entryIndex } : {}),
+  });
+}
+
+export async function ignoreCheckIssue(issueId: string): Promise<void> {
+  await db.checks.update(issueId, { status: 'ignored' });
+}
+
+export async function reopenCheckIssue(issueId: string): Promise<void> {
+  await db.checks.update(issueId, { status: 'open' });
+}
+
+export async function clearCheckRun(projectId: string): Promise<void> {
+  await db.transaction('rw', db.checkRuns, db.checks, async () => {
+    const runs = await db.checkRuns.where('projectId').equals(projectId).primaryKeys();
+    await db.checks.where('projectId').equals(projectId).delete();
+    await db.checkRuns.bulkDelete(runs);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Карта документа: контракты разделов (вариант B)
+// ---------------------------------------------------------------------------
+
+/** Возвращает контракт раздела, создавая пустой при первом обращении. */
+export async function ensureContract(
+  projectId: string,
+  sectionId: string,
+): Promise<SectionContract> {
+  const existing = await db.contracts.where('sectionId').equals(sectionId).first();
+  if (existing) return existing;
+  const contract = makeContract({ projectId, sectionId });
+  await db.contracts.add(contract);
+  return contract;
+}
+
+export async function saveContract(
+  contractId: string,
+  patch: Partial<Pick<SectionContract, 'goal' | 'thesis' | 'promises' | 'terms' | 'dependsOn' | 'approved'>>,
+): Promise<void> {
+  await db.contracts.update(contractId, { ...patch, updatedAt: Date.now() });
+}
+
+// ---------------------------------------------------------------------------
+// Реестр утверждений (вариант A)
+// ---------------------------------------------------------------------------
+
+export async function createClaim(projectId: string, init: Omit<ClaimInit, 'projectId'>): Promise<Claim> {
+  const claim = makeClaim({ ...init, projectId });
+  await db.claims.add(claim);
+  return claim;
+}
+
+export async function updateClaim(
+  claimId: string,
+  patch: Partial<Pick<Claim, 'text' | 'kind' | 'status' | 'sectionId' | 'paragraph' | 'quoteIds' | 'links'>>,
+): Promise<void> {
+  await db.claims.update(claimId, patch);
+}
+
+export async function deleteClaim(claimId: string): Promise<void> {
+  await db.transaction('rw', db.claims, async () => {
+    await db.claims.delete(claimId);
+    // Удаляем связи, ведущие на удалённое утверждение.
+    const all = await db.claims.toArray();
+    await db.claims.bulkPut(
+      all.map((claim) => ({
+        ...claim,
+        links: (claim.links ?? []).filter((link) => link.targetId !== claimId),
+      })),
+    );
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Шлюз: прогон проверок логической целостности (вариант C)
+// ---------------------------------------------------------------------------
+
+/** Собирает данные проекта, прогоняет правила и сохраняет снимок прогона. */
+export async function runLogicCheck(
+  projectId: string,
+  trigger: LogicRunTrigger = 'manual',
+): Promise<LogicRun> {
+  const [project, sections, variants, contracts, claims, quotes] = await Promise.all([
+    db.projects.get(projectId),
+    db.sections.where('projectId').equals(projectId).sortBy('order'),
+    db.variants.where('projectId').equals(projectId).toArray(),
+    db.contracts.where('projectId').equals(projectId).toArray(),
+    db.claims.where('projectId').equals(projectId).toArray(),
+    db.quotes.where('projectId').equals(projectId).toArray(),
+  ]);
+
+  if (!project) throw new Error('Проект не найден.');
+
+  const findings = evaluateLogic({ project, sections, variants, contracts, claims, quotes });
+  const run = makeLogicRun(projectId, 'весь проект', findings, trigger);
+
+  const now = Date.now();
+  await db.transaction('rw', db.logicRuns, db.sections, async () => {
+    await db.logicRuns.add(run);
+    await db.sections.bulkPut(sections.map((section) => ({ ...section, checkedAt: now })));
+  });
+
+  return run;
+}
+
+export async function clearLogicRuns(projectId: string): Promise<void> {
+  const keys = await db.logicRuns.where('projectId').equals(projectId).primaryKeys();
+  await db.logicRuns.bulkDelete(keys);
+}
+
+// ---------------------------------------------------------------------------
+// Ассистент (LLM)
+// ---------------------------------------------------------------------------
+
+/** Сохраняет профиль проекта: исследовательский вопрос, глоссарий, стилевой профиль, объём. */
+export async function saveProjectProfile(
+  projectId: string,
+  patch: Partial<
+    Pick<Project, 'researchQuestion' | 'glossary' | 'styleGuide' | 'targetVolume'>
+  >,
+): Promise<void> {
+  await db.projects.update(projectId, { ...patch, updatedAt: Date.now() });
+}
+
+/** Сохраняет настройки подключения модели (ключ остаётся только в этом браузере). */
+export async function saveAssistantSettings(
+  patch: Partial<AssistantSettings>,
+): Promise<AssistantSettings> {
+  const current = (await db.settings.get('assistant')) ?? makeAssistantSettings();
+  const next: AssistantSettings = {
+    ...current,
+    ...patch,
+    id: 'assistant',
+    updatedAt: Date.now(),
+  };
+  await db.settings.put(next);
+  return next;
+}
+
+/** Записывает обращение к модели в историю. */
+export async function logAssistantRun(init: AssistantRunInit): Promise<AssistantRun> {
+  const run = makeAssistantRun(init);
+  await db.assistantRuns.add(run);
+  return run;
+}
+
+/** Помечает прогон как применённый (к нему создана версия текста). */
+export async function markAssistantRunApplied(
+  runId: string,
+  variantId: string,
+): Promise<void> {
+  await db.assistantRuns.update(runId, { appliedVariantId: variantId });
+}
+
+/**
+ * Создаёт новую версию раздела из ответа модели.
+ * Текущий текст не затирается, раздел помечается как требующий проверки.
+ */
+export async function createVariantFromAssistant(params: {
+  projectId: string;
+  sectionId: string;
+  text: string;
+  model: string;
+  prompt: string;
+  runId?: string | null;
+}): Promise<TextVariant> {
+  const variants = await db.variants.where('sectionId').equals(params.sectionId).toArray();
+  const latest = variants.reduce<TextVariant | undefined>(
+    (max, variant) => (!max || variant.version > max.version ? variant : max),
+    undefined,
+  );
+
+  const variant = makeVariant({
+    projectId: params.projectId,
+    sectionId: params.sectionId,
+    version: nextVersionOf(variants),
+    text: params.text,
+    parentVariantId: latest?.id ?? null,
+  });
+  variant.model = params.model;
+  variant.prompt = params.prompt;
+
+  await db.variants.add(variant);
+  await touchSectionContent(params.sectionId);
+  if (params.runId) {
+    await db.assistantRuns.update(params.runId, { appliedVariantId: variant.id });
+  }
+  return variant;
+}
+
+/** Добавляет в реестр утверждения, извлечённые моделью (после подтверждения). */
+export async function addExtractedClaims(
+  projectId: string,
+  sectionId: string | null,
+  items: { text: string; kind?: ClaimKind }[],
+): Promise<Claim[]> {
+  const created: Claim[] = [];
+  for (const item of items) {
+    const text = item.text?.trim();
+    if (!text) continue;
+    const claim = makeClaim({
+      projectId,
+      sectionId,
+      text,
+      kind: item.kind ?? 'thesis',
+    });
+    await db.claims.add(claim);
+    created.push(claim);
+  }
+  return created;
+}
+
+/** Удаляет всю историю обращений к ассистенту по проекту. */
+export async function clearAssistantRuns(projectId: string): Promise<void> {
+  const keys = await db.assistantRuns.where('projectId').equals(projectId).primaryKeys();
+  await db.assistantRuns.bulkDelete(keys);
 }

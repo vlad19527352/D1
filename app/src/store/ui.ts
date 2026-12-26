@@ -1,6 +1,14 @@
 import { create } from 'zustand';
 
-export type TabKey = 'texts' | 'sources' | 'search' | 'quotes' | 'logic';
+export type TabKey =
+  | 'texts'
+  | 'sources'
+  | 'search'
+  | 'quotes'
+  | 'map'
+  | 'logic'
+  | 'checks'
+  | 'assistant';
 
 interface UiState {
   tab: TabKey;

@@ -1,6 +1,14 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from './db';
-import type { TextVariant } from './types';
+import { makeAssistantSettings } from './factories';
+import type {
+  AssistantRun,
+  AssistantSettings,
+  CheckIssue,
+  CheckRun,
+  LogicRun,
+  TextVariant,
+} from './types';
 
 export interface ProjectCounts {
   sections: number;
@@ -59,4 +67,101 @@ export function useCitedSourceIds(projectId: string) {
     const quotes = await db.quotes.where('projectId').equals(projectId).toArray();
     return new Set(quotes.map((quote) => quote.sourceId));
   }, [projectId]);
+}
+
+export function useCheckRun(projectId: string) {
+  return useLiveQuery(
+    async (): Promise<CheckRun | undefined> => {
+      const runs = await db.checkRuns.where('projectId').equals(projectId).toArray();
+      if (runs.length === 0) return undefined;
+      return runs.sort((a, b) => b.createdAt - a.createdAt)[0];
+    },
+    [projectId],
+  );
+}
+
+export function useCheckIssues(projectId: string) {
+  return useLiveQuery(
+    () => db.checks.where('projectId').equals(projectId).sortBy('createdAt'),
+    [projectId],
+  );
+}
+
+export interface CheckCounts {
+  total: number;
+  open: number;
+  resolved: number;
+  ignored: number;
+  broken: number;
+  ambiguous: number;
+  unused: number;
+}
+
+export function useCheckCounts(projectId: string) {
+  return useLiveQuery(async (): Promise<CheckCounts> => {
+    const issues: CheckIssue[] = await db.checks.where('projectId').equals(projectId).toArray();
+    return {
+      total: issues.length,
+      open: issues.filter((i) => i.status === 'open').length,
+      resolved: issues.filter((i) => i.status === 'resolved').length,
+      ignored: issues.filter((i) => i.status === 'ignored').length,
+      broken: issues.filter((i) => i.kind === 'broken_link').length,
+      ambiguous: issues.filter((i) => i.kind === 'ambiguous_link').length,
+      unused: issues.filter((i) => i.kind === 'unused_source').length,
+    };
+  }, [projectId]);
+}
+
+export function useContracts(projectId: string) {
+  return useLiveQuery(
+    () => db.contracts.where('projectId').equals(projectId).toArray(),
+    [projectId],
+  );
+}
+
+export function useClaims(projectId: string) {
+  return useLiveQuery(
+    () => db.claims.where('projectId').equals(projectId).reverse().sortBy('createdAt'),
+    [projectId],
+  );
+}
+
+export function useLogicRuns(projectId: string) {
+  return useLiveQuery(
+    async (): Promise<LogicRun[]> => {
+      const runs = await db.logicRuns.where('projectId').equals(projectId).toArray();
+      return runs.sort((a, b) => b.createdAt - a.createdAt);
+    },
+    [projectId],
+  );
+}
+
+/** Последний (актуальный) прогон логических проверок. */
+export function useLatestLogicRun(projectId: string): LogicRun | undefined {
+  const runs = useLogicRuns(projectId);
+  return runs && runs.length > 0 ? runs[0] : undefined;
+}
+
+/** Настройки ассистента; если не сохранены — значения по умолчанию (gpt-4o-mini). */
+export function useAssistantSettings() {
+  return useLiveQuery(async (): Promise<AssistantSettings> => {
+    const stored = await db.settings.get('assistant');
+    return stored ?? makeAssistantSettings();
+  }, []);
+}
+
+/** Текущий проект (тема, исследовательский вопрос, глоссарий, стилевой профиль). */
+export function useProject(projectId: string) {
+  return useLiveQuery(() => db.projects.get(projectId), [projectId]);
+}
+
+/** История обращений к ассистенту по проекту (свежие сверху). */
+export function useAssistantRuns(projectId: string) {
+  return useLiveQuery(
+    async (): Promise<AssistantRun[]> => {
+      const runs = await db.assistantRuns.where('projectId').equals(projectId).toArray();
+      return runs.sort((a, b) => b.createdAt - a.createdAt);
+    },
+    [projectId],
+  );
 }

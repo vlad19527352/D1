@@ -7,6 +7,8 @@ interface FilePickerProps {
   disabled?: boolean;
   label?: string;
   title?: string;
+  /** Список расширений; по умолчанию — форматы текстовых файлов. */
+  accept?: string;
 }
 
 /** Кнопка выбора файла со скрытым input; сбрасывает значение после выбора. */
@@ -15,6 +17,7 @@ export function FilePicker({
   disabled,
   label = 'Загрузить текст',
   title,
+  accept = IMPORT_ACCEPT,
 }: FilePickerProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -23,7 +26,7 @@ export function FilePicker({
       <input
         ref={inputRef}
         type="file"
-        accept={IMPORT_ACCEPT}
+        accept={accept}
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];

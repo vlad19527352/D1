@@ -1,4 +1,5 @@
-import { useProjectCounts } from '../db/queries';
+import { useCheckCounts, useProjectCounts, useSections } from '../db/queries';
+import { needsRecheck } from '../lib/logic';
 import { useUi, type TabKey } from '../store/ui';
 import { Badge } from './ui';
 
@@ -7,20 +8,30 @@ const TABS: { key: TabKey; label: string; hint: string }[] = [
   { key: 'sources', label: 'Литература', hint: 'Источники, DOI, BibTeX' },
   { key: 'search', label: 'Поиск', hint: 'OpenAlex, Crossref' },
   { key: 'quotes', label: 'Цитаты', hint: 'Выдержки и привязка' },
-  { key: 'logic', label: 'Логика', hint: 'Сквозная проверка' },
+  { key: 'map', label: 'Карта', hint: 'Контракты разделов и связи документа' },
+  { key: 'logic', label: 'Логика', hint: 'Сквозная проверка и шлюз' },
+  { key: 'checks', label: 'Сверка', hint: 'Ссылки без источника и источники без ссылок' },
+  { key: 'assistant', label: 'Ассистент', hint: 'Провайдер, стилевой профиль, глоссарий' },
 ];
 
 export function Sidebar({ projectId }: { projectId: string }) {
   const tab = useUi((s) => s.tab);
   const setTab = useUi((s) => s.setTab);
   const counts = useProjectCounts(projectId);
+  const checkCounts = useCheckCounts(projectId);
+  const sections = useSections(projectId);
+
+  const toRecheck = sections?.filter(needsRecheck).length ?? 0;
 
   const numbers: Record<TabKey, number | undefined> = {
     texts: counts?.sections,
     sources: counts?.sources,
     search: undefined,
     quotes: counts?.quotes,
-    logic: counts?.claims,
+    map: counts?.sections,
+    logic: toRecheck || undefined,
+    checks: checkCounts?.open || undefined,
+    assistant: undefined,
   };
 
   return (

@@ -25,6 +25,8 @@ db/types.ts        TypeScript-типы сущностей
 | Quote | quotes | id, projectId, sourceId, variantId, claimId | цитата из источника |
 | Claim | claims | id, projectId, variantId, status | утверждение текста |
 | LogicRun | logicRuns | id, projectId, createdAt | прогон проверок + находки |
+| CheckRun | checkRuns | id, projectId, createdAt | загруженная сверка ссылок (файл + сводка) |
+| CheckIssue | checks | id, projectId, runId, kind, status, createdAt | замечание сверки: ссылка без источника, неоднозначная ссылка, источник без ссылок |
 
 Связи: `Section 1—N TextVariant`, `Source 1—N Quote`, `TextVariant 1—N Claim`,
 `Claim N—N Quote` (через `Claim.quoteIds`).
@@ -53,14 +55,25 @@ db/types.ts        TypeScript-типы сущностей
 
 ## Схема Dexie
 
-`db.version(1)` в `src/db/db.ts`. При добавлении полей, не входящих в индексы, миграция не нужна.
+`db.version(1)` в `src/db/db.ts` — базовые таблицы. `db.version(2)` добавляет `checkRuns`
+и `checks` (вкладка «Сверка»). При добавлении полей, не входящих в индексы, миграция не нужна.
 При добавлении индекса — новая версия:
 
 ```ts
-this.version(2).stores({
+this.version(3).stores({
   variants: 'id, projectId, sectionId, status, createdAt, updatedAt',
 });
 ```
+
+## Сверка ссылок и списка литературы (вкладка «Сверка»)
+
+Данные готовит Python-скрипт `tools/mark_issues.py` → `data/link_issues.json`
+(замечания: `broken_links`, `ambiguous_links`, `unused_sources`; плюс `used_sources`).
+Вкладка `pages/CheckPage.tsx` загружает этот JSON через `FilePicker` + `readJsonFile`
+и `importLinkCheck` (запись — только через `ops.ts`). Каждое замечание можно:
+привязать к записи списка (`resolveCheckIssue`), игнорировать (`ignoreCheckIssue`),
+вернуть в работу (`reopenCheckIssue`), оставить заметку (`updateCheckIssue`).
+Повторная загрузка заменяет предыдущую сверку проекта целиком.
 
 ## UI-состояние (zustand, `store/ui.ts`)
 
