@@ -16,6 +16,7 @@ import { FilePicker } from '../components/FilePicker';
 import { InlineEdit } from '../components/InlineEdit';
 import { readTextFile, sectionTitleFromFile } from '../lib/importFile';
 import { errorMessage, textStats } from '../lib/format';
+import { docxFileName, exportDocx } from '../lib/exportDocx';
 import { needsRecheck } from '../lib/logic';
 import { VARIANT_STATUS_LABEL, VARIANT_STATUS_TONE } from '../lib/labels';
 
@@ -163,6 +164,7 @@ export function TextsPage({ projectId }: { projectId: string }) {
           onSelectVariant={setActiveVariantId}
           onCreateVersion={createVersion}
           onImport={handleImport}
+          sectionTitle={section?.title ?? ''}
         />
 
         {importError && (
@@ -246,6 +248,7 @@ function VariantToolbar({
   onSelectVariant,
   onCreateVersion,
   onImport,
+  sectionTitle,
 }: {
   variants: TextVariant[];
   variant: TextVariant | null;
@@ -256,6 +259,7 @@ function VariantToolbar({
   onSelectVariant: (id: string) => void;
   onCreateVersion: () => void;
   onImport: (file: File) => void;
+  sectionTitle: string;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -296,6 +300,15 @@ function VariantToolbar({
         <FilePicker onPick={onImport} disabled={busy} title="Загрузить готовый текст" />
         <Button onClick={onCreateVersion} disabled={!variant || busy}>
           Новая версия
+        </Button>
+        <Button
+          onClick={() =>
+            variant && exportDocx(docxFileName(sectionTitle, variant.version), sectionTitle, variant.text)
+          }
+          disabled={!variant || busy}
+          title="Скачать текст раздела в Word (.docx) вместе со списком источников, если он есть в тексте"
+        >
+          Экспорт .docx
         </Button>
         {variant && (
           <select
