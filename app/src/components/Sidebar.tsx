@@ -11,7 +11,7 @@ const TABS: { key: TabKey; label: string; hint: string }[] = [
   { key: 'map', label: 'Карта', hint: 'Контракты разделов и связи документа' },
   { key: 'logic', label: 'Логика', hint: 'Сквозная проверка и шлюз' },
   { key: 'checks', label: 'Сверка', hint: 'Ссылки без источника и источники без ссылок' },
-  { key: 'assistant', label: 'Ассистент', hint: 'Провайдер, стилевой профиль, глоссарий' },
+  { key: 'assistant', label: 'Ассистент', hint: 'Работа, инструкции, провайдер, профиль' },
 ];
 
 export function Sidebar({ projectId }: { projectId: string }) {

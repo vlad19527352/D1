@@ -1,6 +1,7 @@
 import { db } from '../../db/db';
 import type {
   AssistantAction,
+  AssistantInstruction,
   Claim,
   Project,
   Quote,
@@ -10,9 +11,10 @@ import type {
 } from '../../db/types';
 import type { LlmMessage } from './types';
 
-/** Бюджеты символов: контекст не должен раздувать запрос (≈4–6 тыс. токенов). */
+/** Бюджеты символов: контекст не должен раздувать запрос. */
 const LIMITS = {
-  system: 2500,
+  /** Бюджет блока «правила + инструкции» (инструкции не обрезаются по середине). */
+  system: 8000,
   contract: 2500,
   sample: 1200,
   samples: 2,
@@ -21,7 +23,7 @@ const LIMITS = {
   text: 4000,
   sources: 2500,
   quotes: 2500,
-  promptLog: 8000,
+  promptLog: 12000,
 };
 
 function cut(text: string, limit: number): string {
@@ -145,21 +147,48 @@ function contextBlocks(ctx: PromptContext): string[] {
   return blocks;
 }
 
-function systemPrompt(ctx: PromptContext): string {
-  const rules = [
+/** Базовые правила: всегда в промпте, в коде (не редактируются в UI). */
+const BASE_RULES = [
+  'Правила:',
+  '- пиши на русском языке, научным стилем, безличные конструкции;',
+  '- не выдумывай источники, цифры и факты: если данных нет, скажи об этом прямо;',
+  '- ссылки на источники сохраняй в формате [n], если они есть в исходном тексте;',
+  '- не добавляй вводных фраз вроде «Вот текст» — выдавай только результат.',
+];
+
+/** Блок редактируемых инструкций проекта (global → action → section). */
+function instructionsBlock(instructions: AssistantInstruction[]): string {
+  if (instructions.length === 0) return '';
+  const parts = instructions
+    .filter((item) => item.body.trim().length > 0)
+    .map((item) => `[${item.title.trim() || 'Инструкция'}]\n${item.body.trim()}`);
+  if (parts.length === 0) return '';
+  return `ИНСТРУКЦИИ ПРОЕКТА (выполняй обязательно, приоритет выше общих правил):\n${parts.join('\n\n')}`;
+}
+
+function systemPrompt(ctx: PromptContext, instructions: AssistantInstruction[] = []): string {
+  const profile = [
     'Ты — научный редактор диссертационного исследования.',
     `Тема диссертации: ${ctx.project.title}`,
     ctx.project.researchQuestion.trim()
       ? `Исследовательский вопрос: ${ctx.project.researchQuestion.trim()}`
       : '',
     ctx.project.styleGuide.trim() ? `Стилевой профиль: ${ctx.project.styleGuide.trim()}` : '',
-    'Правила:',
-    '- пиши на русском языке, научным стилем, безличные конструкции;',
-    '- не выдумывай источники, цифры и факты: если данных нет, скажи об этом прямо;',
-    '- ссылки на источники сохраняй в формате [n], если они есть в исходном тексте;',
-    '- не добавляй вводных фраз вроде «Вот текст» — выдавай только результат.',
-  ].filter(Boolean);
-  return cut(rules.join('\n'), LIMITS.system);
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const blocks = [profile, instructionsBlock(instructions), BASE_RULES.join('\n')].filter(Boolean);
+
+  // Инструкции проекта важнее профиля: при нехватке места режем профиль, а не инструкции.
+  const total = blocks.join('\n\n').length;
+  if (total <= LIMITS.system) return blocks.join('\n\n');
+
+  const overflow = total - LIMITS.system;
+  const trimmedProfile = cut(profile, Math.max(400, profile.length - overflow));
+  return [trimmedProfile, instructionsBlock(instructions), BASE_RULES.join('\n')]
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 function sectionHeader(ctx: PromptContext): string {
@@ -173,6 +202,17 @@ export interface BuiltPrompt {
   logText: string;
 }
 
+/** Параметры сборки промпта: инструкции проекта и требования к объёму. */
+export interface PromptOptions {
+  instructions?: AssistantInstruction[];
+  /** Минимум слов для generate_section (по умолчанию 1000). */
+  minWords?: number;
+  /** Максимум слов для generate_section (по умолчанию 1500). */
+  maxWords?: number;
+  /** Число абзацев для generate_section (по умолчанию 6). */
+  paragraphs?: number;
+}
+
 /**
  * Собирает сообщения для выбранного действия.
  * `input` — то, что исполнитель написал в панели (уточнение, абзац, утверждение).
@@ -181,9 +221,13 @@ export function buildPrompt(
   ctx: PromptContext,
   action: AssistantAction,
   input: string,
+  options: PromptOptions = {},
 ): BuiltPrompt {
   const blocks = contextBlocks(ctx);
   const userInput = input.trim();
+  const minWords = Math.max(50, options.minWords ?? 1000);
+  const maxWords = Math.max(minWords, options.maxWords ?? 1500);
+  const paragraphs = Math.max(2, options.paragraphs ?? 6);
 
   let user = '';
   let extra: string[] = [];
@@ -191,8 +235,8 @@ export function buildPrompt(
   switch (action) {
     case 'generate_section': {
       user = `Сгенерируй текст раздела. ${sectionHeader(ctx)}`;
-      user +=
-        '\nОбъём: 6–10 тыс. знаков, 3–5 абзацев, каждый абзац — одна законченная мысль.';
+      user += `\nОбъём: от ${minWords} до ${maxWords} слов, ${paragraphs} абзацев по 150–250 слов. Не сокращай и не резюмируй — давай полный текст раздела.`;
+      user += '\nКаждый абзац — одна законченная мысль с проверяемым утверждением или фактом.';
       if (userInput) user += `\nУточнение исполнителя: ${userInput}`;
       if (ctx.latestText.trim()) {
         extra = [
@@ -263,7 +307,7 @@ export function buildPrompt(
   }
 
   const userContent = [user, ...extra].join('\n\n');
-  const system = systemPrompt(ctx);
+  const system = systemPrompt(ctx, options.instructions ?? []);
 
   const messages: LlmMessage[] = [];
   const systemWithContext = [system, ...blocks].join('\n\n');
@@ -274,6 +318,18 @@ export function buildPrompt(
     messages,
     logText: cut(`${systemWithContext}\n\n${userContent}`, LIMITS.promptLog),
   };
+}
+
+/** Подсчёт слов в тексте (для контроля объёма сгенерированного параграфа). */
+export function countWords(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).filter((token) => /[\p{L}\p{N}]/u.test(token)).length;
+}
+
+/** Нужно ли предупредить о недоборе объёма. */
+export function isTooShort(text: string, minWords: number): boolean {
+  return countWords(text) < minWords;
 }
 
 export interface ExtractedClaim {

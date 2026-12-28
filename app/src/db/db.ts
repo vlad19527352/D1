@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type {
+  AssistantInstruction,
   AssistantRun,
   AssistantSettings,
   CheckIssue,
@@ -27,6 +28,7 @@ export class AppDatabase extends Dexie {
   contracts!: Table<SectionContract, string>;
   settings!: Table<AssistantSettings, string>;
   assistantRuns!: Table<AssistantRun, string>;
+  instructions!: Table<AssistantInstruction, string>;
 
   constructor() {
     super('science-writer');
@@ -50,6 +52,9 @@ export class AppDatabase extends Dexie {
     this.version(4).stores({
       settings: 'id',
       assistantRuns: 'id, projectId, sectionId, createdAt',
+    });
+    this.version(5).stores({
+      instructions: 'id, projectId, scope, action, sectionId, order',
     });
   }
 }

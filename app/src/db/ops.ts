@@ -2,6 +2,7 @@ import { db } from './db';
 import {
   makeAssistantRun,
   makeAssistantSettings,
+  makeInstruction,
   makeCheckIssue,
   makeCheckRun,
   makeClaim,
@@ -18,7 +19,9 @@ import {
   type SourceDraft,
 } from './factories';
 import { evaluateLogic } from '../lib/logic';
+import { DEFAULT_INSTRUCTIONS } from '../lib/assistant/instructions';
 import type {
+  AssistantInstruction,
   AssistantRun,
   AssistantSettings,
   BibEntryRef,
@@ -523,6 +526,93 @@ export async function addExtractedClaims(
     created.push(claim);
   }
   return created;
+}
+
+// ---------------------------------------------------------------------------
+// Инструкции ассистента
+// ---------------------------------------------------------------------------
+
+/**
+ * Создаёт шаблонные инструкции, если у проекта их ещё нет (однократно).
+ * Выполняется в транзакции, чтобы двойной вызов эффекта (StrictMode) не создал дубли.
+ */
+export async function ensureInstructions(projectId: string): Promise<void> {
+  await db.transaction('rw', db.instructions, async () => {
+    const existing = await db.instructions.where('projectId').equals(projectId).toArray();
+
+    // Убираем точные дубли, если они успели появиться.
+    const seen = new Map<string, AssistantInstruction>();
+    const duplicates: string[] = [];
+    for (const item of existing) {
+      const key = [item.scope, item.action ?? '', item.sectionId ?? '', item.title, item.body].join('|');
+      if (seen.has(key)) duplicates.push(item.id);
+      else seen.set(key, item);
+    }
+    if (duplicates.length > 0) await db.instructions.bulkDelete(duplicates);
+
+    if (existing.length - duplicates.length > 0) return;
+
+    const items = DEFAULT_INSTRUCTIONS.map((tpl) =>
+      makeInstruction({
+        projectId,
+        scope: tpl.scope,
+        action: tpl.action ?? null,
+        title: tpl.title,
+        body: tpl.body,
+        order: tpl.order,
+      }),
+    );
+    await db.instructions.bulkAdd(items);
+  });
+}
+
+/** Сохраняет инструкцию (новую или существующую). */
+export async function saveInstruction(
+  projectId: string,
+  patch: Partial<AssistantInstruction> & { id?: string },
+): Promise<AssistantInstruction> {
+  if (patch.id) {
+    const current = await db.instructions.get(patch.id);
+    if (!current) throw new Error('Инструкция не найдена.');
+    const next: AssistantInstruction = {
+      ...current,
+      ...patch,
+      id: current.id,
+      projectId,
+      updatedAt: Date.now(),
+    };
+    await db.instructions.put(next);
+    return next;
+  }
+  const created = makeInstruction({
+    projectId,
+    scope: patch.scope ?? 'global',
+    action: patch.action ?? null,
+    sectionId: patch.sectionId ?? null,
+    title: patch.title ?? 'Новая инструкция',
+    body: patch.body ?? '',
+    enabled: patch.enabled ?? true,
+    order: patch.order ?? 0,
+  });
+  await db.instructions.add(created);
+  return created;
+}
+
+/** Включает/выключает инструкцию. */
+export async function toggleInstruction(id: string, enabled: boolean): Promise<void> {
+  await db.instructions.update(id, { enabled, updatedAt: Date.now() });
+}
+
+/** Удаляет инструкцию. */
+export async function deleteInstruction(id: string): Promise<void> {
+  await db.instructions.delete(id);
+}
+
+/** Возвращает шаблонные инструкции (заменяет все текущие инструкции проекта). */
+export async function resetInstructions(projectId: string): Promise<void> {
+  const keys = await db.instructions.where('projectId').equals(projectId).primaryKeys();
+  await db.instructions.bulkDelete(keys);
+  await ensureInstructions(projectId);
 }
 
 /** Удаляет всю историю обращений к ассистенту по проекту. */

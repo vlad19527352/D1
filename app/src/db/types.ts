@@ -214,6 +214,34 @@ export interface AssistantSettings {
    * По умолчанию false: шлюз работает только на правилах (без вызовов модели).
    */
   criticEnabled: boolean;
+  /** Минимум слов в сгенерированном параграфе/разделе (по умолчанию 1000). */
+  minWords?: number;
+  /** Максимум слов в сгенерированном параграфе/разделе (по умолчанию 1500). */
+  maxWords?: number;
+  /** Сколько абзацев должно быть в разделе (по умолчанию 6). */
+  paragraphs?: number;
+  updatedAt: number;
+}
+
+/** Область действия инструкции ассистента. */
+export type InstructionScope = 'global' | 'action' | 'section';
+
+/**
+ * Редактируемая инструкция ассистента.
+ * Собирается в system-часть промпта в порядке order: global → action → section.
+ */
+export interface AssistantInstruction {
+  id: Id;
+  projectId: Id;
+  scope: InstructionScope;
+  /** Действие, к которому относится инструкция (для scope === 'action'). */
+  action?: AssistantAction | null;
+  /** Раздел, к которому относится инструкция (для scope === 'section'). */
+  sectionId?: Id | null;
+  title: string;
+  body: string;
+  enabled: boolean;
+  order: number;
   updatedAt: number;
 }
 

@@ -86,7 +86,8 @@ export default function App() {
             {tab === 'checks' && <CheckPage projectId={projectId} />}
             {tab === 'assistant' && <AssistantPage projectId={projectId} />}
           </div>
-          {assistantOpen && <AssistantPanel projectId={projectId} />}
+          {/* На странице «Ассистент» панель не нужна: работа и настройки уже там. */}
+          {assistantOpen && tab !== 'assistant' && <AssistantPanel projectId={projectId} />}
           <button
             type="button"
             onClick={toggleAssistant}

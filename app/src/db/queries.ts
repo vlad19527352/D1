@@ -2,6 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from './db';
 import { makeAssistantSettings } from './factories';
 import type {
+  AssistantInstruction,
   AssistantRun,
   AssistantSettings,
   CheckIssue,
@@ -153,6 +154,17 @@ export function useAssistantSettings() {
 /** Текущий проект (тема, исследовательский вопрос, глоссарий, стилевой профиль). */
 export function useProject(projectId: string) {
   return useLiveQuery(() => db.projects.get(projectId), [projectId]);
+}
+
+/** Инструкции ассистента проекта (сначала глобальные, потом по действиям/разделам). */
+export function useInstructions(projectId: string) {
+  return useLiveQuery(
+    async (): Promise<AssistantInstruction[]> => {
+      const items = await db.instructions.where('projectId').equals(projectId).toArray();
+      return items.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+    },
+    [projectId],
+  );
 }
 
 /** История обращений к ассистенту по проекту (свежие сверху). */

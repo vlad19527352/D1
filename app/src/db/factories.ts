@@ -1,6 +1,7 @@
 import { newId } from './db';
 import type {
   AssistantAction,
+  AssistantInstruction,
   AssistantRun,
   AssistantRunStatus,
   AssistantSettings,
@@ -264,10 +265,40 @@ export function makeAssistantSettings(
     apiKey: '',
     baseUrl: 'https://api.openai.com/v1',
     temperature: 0.3,
-    maxTokens: 2000,
+    // 6000 токенов — чтобы параграф 1000–1500 слов не обрезался по лимиту ответа.
+    maxTokens: 6000,
     criticEnabled: false,
+    minWords: 1000,
+    maxWords: 1500,
+    paragraphs: 6,
     updatedAt: Date.now(),
     ...init,
+  };
+}
+
+export interface InstructionInit {
+  projectId: string;
+  scope: AssistantInstruction['scope'];
+  title: string;
+  body: string;
+  action?: AssistantAction | null;
+  sectionId?: string | null;
+  enabled?: boolean;
+  order?: number;
+}
+
+export function makeInstruction(init: InstructionInit): AssistantInstruction {
+  return {
+    id: newId(),
+    projectId: init.projectId,
+    scope: init.scope,
+    action: init.action ?? null,
+    sectionId: init.sectionId ?? null,
+    title: init.title,
+    body: init.body,
+    enabled: init.enabled ?? true,
+    order: init.order ?? 0,
+    updatedAt: Date.now(),
   };
 }
 
