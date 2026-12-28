@@ -8,8 +8,10 @@ import {
   deleteSectionCascade,
   saveSectionTitle,
   saveVariantText,
+  splitSectionByHeadings,
   updateVariantStatus,
 } from '../db/ops';
+import { canSplitByHeadings } from '../lib/splitHeadings';
 import { useUi } from '../store/ui';
 import { Badge, Button, EmptyState, SELECT_CLASS } from '../components/ui';
 import { FilePicker } from '../components/FilePicker';
@@ -34,6 +36,7 @@ export function TextsPage({ projectId }: { projectId: string }) {
   const [busy, setBusy] = useState(false);
   const [importAsSection, setImportAsSection] = useState(false);
   const [importError, setImportError] = useState('');
+  const [splitNote, setSplitNote] = useState('');
 
   const sections = useSections(projectId);
   const activeSectionId = useUi((s) => s.activeSectionId);
@@ -84,6 +87,26 @@ export function TextsPage({ projectId }: { projectId: string }) {
       if (!variant) return;
       const created = await createNextVariant(variant);
       setActiveVariantId(created.id);
+    });
+
+  const hasChildren = (sections ?? []).some((s) => s.parentId === sectionId);
+  const canSplit =
+    !!section &&
+    !!variant &&
+    !isLockedBySupervisor(section) &&
+    !hasChildren &&
+    canSplitByHeadings(variant.text);
+
+  const handleSplit = () =>
+    runBusy(async () => {
+      if (!section) return;
+      setImportError('');
+      setSplitNote('');
+      const result = await splitSectionByHeadings(section.id);
+      setSplitNote(
+        `Глава разбита по заголовкам: создано подразделов ${result.created.length} ` +
+          `(блоков ${result.total}). Структура видна в списке «Разделы» слева.`,
+      );
     });
 
   const handleImport = (file: File, forceAsSection = false) =>
@@ -169,6 +192,8 @@ export function TextsPage({ projectId }: { projectId: string }) {
           supervisorStatus={section?.supervisorStatus ?? 'none'}
           outdated={section ? supervisorOutdated(section) : false}
           locked={isLockedBySupervisor(section)}
+          canSplit={canSplit}
+          onSplit={handleSplit}
           importAsSection={importAsSection}
           onImportAsSectionChange={setImportAsSection}
           onSelectVariant={setActiveVariantId}
@@ -180,6 +205,11 @@ export function TextsPage({ projectId }: { projectId: string }) {
         {importError && (
           <div className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
             {importError}
+          </div>
+        )}
+        {splitNote && (
+          <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+            {splitNote}
           </div>
         )}
 
@@ -286,6 +316,8 @@ function VariantToolbar({
   supervisorStatus,
   outdated,
   locked,
+  canSplit,
+  onSplit,
   importAsSection,
   onImportAsSectionChange,
   onSelectVariant,
@@ -300,6 +332,8 @@ function VariantToolbar({
   supervisorStatus: SupervisorStatus;
   outdated: boolean;
   locked: boolean;
+  canSplit: boolean;
+  onSplit: () => void;
   importAsSection: boolean;
   onImportAsSectionChange: (value: boolean) => void;
   onSelectVariant: (id: string) => void;
@@ -351,6 +385,11 @@ function VariantToolbar({
           новый раздел
         </label>
         <FilePicker onPick={onImport} disabled={busy || locked} title="Загрузить готовый текст" />
+        {canSplit && (
+          <Button onClick={onSplit} disabled={busy || locked} title="Создать подразделы по заголовкам текста">
+            Разбить на подразделы
+          </Button>
+        )}
         <Button onClick={onCreateVersion} disabled={!variant || busy || locked}>
           Новая версия
         </Button>

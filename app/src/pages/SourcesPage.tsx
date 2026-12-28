@@ -2,12 +2,23 @@ import { useState } from 'react';
 import { useCitedSourceIds, useProjectSources } from '../db/queries';
 import type { SourceKind } from '../db/types';
 import { createSource, deleteSourceCascade, importSources } from '../db/ops';
-import { Badge, Button, Field, SelectField } from '../components/ui';
+import { Button, Field, SelectField } from '../components/ui';
 import { FilePicker } from '../components/FilePicker';
 import { errorMessage } from '../lib/format';
 import { SOURCE_KIND_LABEL } from '../lib/labels';
 import { readTextFile } from '../lib/importFile';
-import { parseBibliography } from '../lib/bibliography';
+import { extractAuthors, parseBibliography } from '../lib/bibliography';
+
+// Короткие подписи для узкой колонки «Тип».
+const SOURCE_KIND_SHORT: Record<SourceKind, string> = {
+  article: 'ст.',
+  book: 'кн.',
+  chapter: 'гл.',
+  thesis: 'дис.',
+  conference: 'конф.',
+  report: 'отч.',
+  web: 'веб',
+};
 
 const EMPTY_FORM = {
   authors: '',
@@ -173,61 +184,85 @@ export function SourcesPage({ projectId }: { projectId: string }) {
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-ink-800">
-        <table className="w-full text-left text-sm">
-          <thead className="sticky top-0 bg-ink-900 text-xs uppercase tracking-wide text-slate-500">
+        <table className="w-full table-fixed text-left text-xs">
+          <thead className="sticky top-0 z-10 bg-ink-900 text-[10px] uppercase tracking-wide text-slate-500">
             <tr>
-              <th className="px-3 py-2">Авторы, год</th>
-              <th className="px-3 py-2">Название</th>
-              <th className="px-3 py-2">Издание</th>
-              <th className="px-3 py-2">DOI</th>
-              <th className="px-3 py-2">Статус</th>
-              <th className="px-3 py-2" />
+              <th className="w-24 px-2 py-1.5 text-right">Авторы, год</th>
+              <th className="px-2 py-1.5">Название</th>
+              <th className="w-36 px-2 py-1.5">Издание</th>
+              <th className="w-12 px-1 py-1.5">Тип</th>
+              <th className="w-7 px-2 py-1.5" />
             </tr>
           </thead>
           <tbody>
             {sources?.map((source) => (
-              <tr key={source.id} className="border-t border-ink-800/70 hover:bg-ink-900/40">
-                <td className="max-w-[220px] truncate px-3 py-2 text-slate-300" title={source.authors}>
-                  {source.authors}
+              <tr key={source.id} className="border-t border-ink-800/70 align-top hover:bg-ink-900/40">
+                <td className="break-words px-2 py-1.5 text-right leading-4 text-slate-300">
+                  {source.authors || extractAuthors(source.notes ?? '') || (
+                    <span className="text-slate-600">без автора</span>
+                  )}
                   {source.year ? `, ${source.year}` : ''}
                 </td>
-                <td className="max-w-[320px] px-3 py-2 text-slate-200">{source.title}</td>
-                <td
-                  className="max-w-[200px] truncate px-3 py-2 text-slate-400"
-                  title={source.container}
-                >
-                  {source.container || '—'}
-                </td>
-                <td className="px-3 py-2 text-slate-400">
-                  {source.doi ? (
+                <td className="break-words px-2 py-1.5 leading-4 text-slate-200">
+                  {source.title}
+                  {source.url && (
+                    <a
+                      href={source.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-0.5 block truncate text-[10px] text-accent hover:underline"
+                      title={source.url}
+                    >
+                      {source.url}
+                    </a>
+                  )}
+                  {source.doi && (
                     <a
                       href={`https://doi.org/${source.doi}`}
                       target="_blank"
                       rel="noreferrer"
-                      className="text-accent hover:underline"
+                      className="mt-0.5 block truncate text-[10px] text-accent hover:underline"
                     >
                       {source.doi}
                     </a>
-                  ) : (
-                    '—'
                   )}
                 </td>
-                <td className="px-3 py-2">
-                  <div className="flex gap-1">
-                    <Badge tone="neutral">{SOURCE_KIND_LABEL[source.kind]}</Badge>
-                    {citedIds?.has(source.id) && <Badge tone="ok">цитируется</Badge>}
+                <td className="break-words px-2 py-1.5 leading-4 text-slate-400">
+                  {source.container || <span className="text-slate-600">—</span>}
+                </td>
+                <td className="px-1 py-1.5">
+                  <div className="flex flex-col items-start gap-0.5">
+                    <span
+                      className="rounded bg-ink-700 px-1 py-0.5 text-[10px] leading-3 text-slate-300"
+                      title={SOURCE_KIND_LABEL[source.kind]}
+                    >
+                      {SOURCE_KIND_SHORT[source.kind]}
+                    </span>
+                    {citedIds?.has(source.id) && (
+                      <span
+                        className="rounded bg-emerald-500/15 px-1 py-0.5 text-[10px] leading-3 text-emerald-300"
+                        title="цитируется в тексте"
+                      >
+                        цит.
+                      </span>
+                    )}
                   </div>
                 </td>
-                <td className="px-3 py-2 text-right">
-                  <Button variant="danger" onClick={() => void deleteSourceCascade(source.id)}>
-                    Удалить
-                  </Button>
+                <td className="px-2 py-1.5 text-right">
+                  <button
+                    onClick={() => void deleteSourceCascade(source.id)}
+                    aria-label="Удалить источник"
+                    title="Удалить источник"
+                    className="rounded px-1 py-0.5 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
+                  >
+                    ✕
+                  </button>
                 </td>
               </tr>
             ))}
             {sources?.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-3 py-10 text-center text-sm text-slate-500">
+                <td colSpan={5} className="px-3 py-10 text-center text-xs text-slate-500">
                   Список пуст. Добавьте первый источник.
                 </td>
               </tr>

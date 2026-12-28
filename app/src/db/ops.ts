@@ -19,6 +19,7 @@ import {
   type SourceDraft,
 } from './factories';
 import { evaluateLogic, isLockedBySupervisor } from '../lib/logic';
+import { parseHeadings } from '../lib/splitHeadings';
 import { DEFAULT_INSTRUCTIONS } from '../lib/assistant/instructions';
 import type {
   AssistantInstruction,
@@ -148,6 +149,121 @@ export async function setSupervisorStatus(
   const patch: Partial<Section> = { supervisorStatus: status, supervisorAt: Date.now() };
   if (note !== undefined) patch.supervisorNote = note;
   await db.sections.update(sectionId, patch);
+}
+
+export interface SplitResult {
+  created: Section[];
+  total: number;
+}
+
+/**
+ * Разбивает раздел на подразделы по заголовкам текста («Глава 1. …», «Введение»,
+ * «1.1. …», «1.3.1 …», «ЗАКЛЮЧЕНИЕ»): создаёт разделы с parentId по уровням
+ * и раскладывает текст по ним. Исходный раздел становится блоком «Глава N…»
+ * (если он есть в тексте), иначе первым блоком.
+ */
+export async function splitSectionByHeadings(sectionId: string): Promise<SplitResult> {
+  const section = await db.sections.get(sectionId);
+  if (!section) throw new Error('Раздел не найден.');
+  if (isLockedBySupervisor(section)) {
+    throw new Error('Раздел подтверждён научным руководителем — разбиение заблокировано.');
+  }
+
+  const children = await db.sections.where('parentId').equals(sectionId).toArray();
+  if (children.length > 0) {
+    throw new Error('У раздела уже есть подразделы — разбиение не требуется.');
+  }
+
+  const variants = await db.variants.where('sectionId').equals(sectionId).sortBy('version');
+  const latest = variants[variants.length - 1];
+  const text = latest?.text ?? '';
+  if (!text.trim()) throw new Error('В разделе нет текста для разбиения.');
+
+  const { preamble, blocks } = parseHeadings(text);
+  if (blocks.length < 2 || !blocks.some((block) => block.kind === 'section' && block.depth >= 1)) {
+    throw new Error('В тексте не найдено заголовков подразделов (1.1., 1.3.1 и т. п.).');
+  }
+
+  const importedFrom = latest?.importedFrom;
+  const now = Date.now();
+  const created: Section[] = [];
+
+  // Исходный раздел переиспользуем под блок «Глава N…», если он есть в тексте.
+  const chapterIndex = blocks.findIndex((block) => block.kind === 'chapter');
+  const reuseIndex = chapterIndex >= 0 ? chapterIndex : 0;
+
+  const orderByParent = new Map<string | null, number>();
+  const nextOrder = (parentId: string | null): number => {
+    const value = orderByParent.get(parentId) ?? 0;
+    orderByParent.set(parentId, value + 1);
+    return value;
+  };
+
+  // Идентификаторы уже распределённых блоков (исходный раздел известен заранее).
+  let chapterSectionId: string | null = chapterIndex >= 0 ? section.id : null;
+  let lastSectionId: string | null = null;
+
+  const toAddSections: Section[] = [];
+  const toAddVariants: TextVariant[] = [];
+  let rootPatch: Partial<Section> | null = null;
+  let rootText = '';
+
+  for (let index = 0; index < blocks.length; index += 1) {
+    const block = blocks[index];
+    const blockText = index === 0 && preamble ? `${preamble}\n\n${block.text}`.trim() : block.text;
+
+    // Родитель: глава и «Введение»/«Заключение» — верхний уровень,
+    // подраздел — глава, подпункт — последний подраздел выше по тексту.
+    let parentId: string | null = null;
+    if (block.kind === 'chapter' || block.kind === 'standalone') {
+      parentId = null;
+    } else if (block.depth <= 1) {
+      parentId = chapterSectionId;
+    } else {
+      parentId = lastSectionId ?? chapterSectionId;
+    }
+
+    if (index === reuseIndex) {
+      rootPatch = {
+        title: block.title,
+        parentId,
+        order: nextOrder(parentId),
+        contentUpdatedAt: now,
+      };
+      rootText = blockText;
+      if (block.kind === 'chapter') chapterSectionId = section.id;
+      if (block.kind === 'section' && block.depth <= 1) lastSectionId = section.id;
+      continue;
+    }
+
+    const node = makeSection(section.projectId, nextOrder(parentId), block.title);
+    node.parentId = parentId;
+    node.createdAt = now;
+    node.contentUpdatedAt = now;
+    if (block.kind === 'chapter') chapterSectionId = node.id;
+    if (block.kind === 'section' && block.depth <= 1) lastSectionId = node.id;
+    toAddSections.push(node);
+    toAddVariants.push(
+      makeVariant({
+        projectId: section.projectId,
+        sectionId: node.id,
+        text: blockText,
+        importedFrom,
+      }),
+    );
+    created.push(node);
+  }
+
+  await db.transaction('rw', db.sections, db.variants, async () => {
+    if (rootPatch) {
+      await db.sections.update(section.id, rootPatch);
+      if (latest) await db.variants.update(latest.id, { text: rootText, updatedAt: now });
+    }
+    if (toAddSections.length > 0) await db.sections.bulkAdd(toAddSections);
+    if (toAddVariants.length > 0) await db.variants.bulkAdd(toAddVariants);
+  });
+
+  return { created, total: blocks.length };
 }
 
 export async function deleteSectionCascade(sectionId: string): Promise<void> {
