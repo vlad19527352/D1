@@ -148,6 +148,21 @@ export async function createSource(projectId: string, draft: SourceDraft): Promi
   return source;
 }
 
+/** Пакетный импорт списка литературы (записи из .docx/.txt). */
+export async function importSources(
+  projectId: string,
+  items: Array<SourceDraft & { notes?: string }>,
+): Promise<number> {
+  const sources = items.map((item) => {
+    const source = makeSource(projectId, item);
+    if (item.notes) source.notes = item.notes;
+    return source;
+  });
+  if (sources.length === 0) return 0;
+  await db.sources.bulkAdd(sources);
+  return sources.length;
+}
+
 export async function deleteSourceCascade(sourceId: string): Promise<void> {
   await db.transaction('rw', db.sources, db.quotes, async () => {
     await db.quotes.where('sourceId').equals(sourceId).delete();

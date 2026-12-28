@@ -41,7 +41,8 @@ from docx.text.run import Run
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
-OUT_DIR = ROOT / "output"
+# Промежуточные файлы с пометками не должны лежать рядом с итоговыми.
+OUT_DIR = ROOT / "output" / "_промежуточные"
 
 CHAPTER_FILE = ROOT / "Глава1.docx"
 BIBLIO_FILE = ROOT / "Список использованных источников и литературы для 1 главы.docx"

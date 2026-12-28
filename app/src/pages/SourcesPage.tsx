@@ -1,10 +1,13 @@
 import { useState } from 'react';
 import { useCitedSourceIds, useProjectSources } from '../db/queries';
 import type { SourceKind } from '../db/types';
-import { createSource, deleteSourceCascade } from '../db/ops';
+import { createSource, deleteSourceCascade, importSources } from '../db/ops';
 import { Badge, Button, Field, SelectField } from '../components/ui';
+import { FilePicker } from '../components/FilePicker';
 import { errorMessage } from '../lib/format';
 import { SOURCE_KIND_LABEL } from '../lib/labels';
+import { readTextFile } from '../lib/importFile';
+import { parseBibliography } from '../lib/bibliography';
 
 const EMPTY_FORM = {
   authors: '',
@@ -20,9 +23,51 @@ const EMPTY_FORM = {
 export function SourcesPage({ projectId }: { projectId: string }) {
   const [form, setForm] = useState(EMPTY_FORM);
   const [error, setError] = useState('');
+  const [importInfo, setImportInfo] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const sources = useProjectSources(projectId);
   const citedIds = useCitedSourceIds(projectId);
+
+  const handleImportList = async (file: File) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setImportInfo('');
+    try {
+      const { text, fileName } = await readTextFile(file);
+      const entries = parseBibliography(text);
+      if (entries.length === 0) {
+        setError('В файле не найдено ни одной записи списка литературы.');
+        return;
+      }
+      const existing = sources?.length ?? 0;
+      if (existing > 0 && !window.confirm(
+        `В списке уже ${existing} источников. Добавить ещё ${entries.length} записей из файла «${fileName}»?`,
+      )) {
+        return;
+      }
+      const count = await importSources(
+        projectId,
+        entries.map((entry) => ({
+          authors: entry.authors,
+          year: entry.year,
+          title: entry.title,
+          container: entry.container,
+          doi: entry.doi,
+          url: entry.url,
+          kind: entry.kind,
+          language: 'ru',
+          notes: [entry.category, `№ ${entry.bibNumber}`, entry.raw].filter(Boolean).join(' · '),
+        })),
+      );
+      setImportInfo(`Загружено записей: ${count} (${fileName}).`);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const updateField = <K extends keyof typeof EMPTY_FORM>(key: K, value: (typeof EMPTY_FORM)[K]) =>
     setForm((current) => ({ ...current, [key]: value }));
@@ -43,6 +88,27 @@ export function SourcesPage({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
+      <div className="rounded-lg border border-ink-800 bg-ink-900/40 p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0">
+            <p className="text-xs uppercase tracking-wide text-slate-500">Список литературы</p>
+            <p className="text-sm text-slate-300">
+              Загрузите файл со списком источников (.docx, .txt, .md) — записи попадут в таблицу
+              ниже, нумерация сохранится в примечаниях.
+            </p>
+          </div>
+          <div className="ml-auto flex items-center gap-3">
+            <FilePicker
+              label={busy ? 'Загрузка…' : 'Загрузить список литературы'}
+              title="Файл со списком литературы: .docx, .txt, .md"
+              disabled={busy}
+              onPick={(file) => void handleImportList(file)}
+            />
+          </div>
+        </div>
+        {importInfo && <p className="mt-2 text-xs text-emerald-300">{importInfo}</p>}
+      </div>
+
       <div className="rounded-lg border border-ink-800 bg-ink-900/40 p-4">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Field

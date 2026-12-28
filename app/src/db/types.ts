@@ -2,6 +2,9 @@ export type Id = string;
 
 export type VariantStatus = 'draft' | 'review' | 'approved' | 'archived';
 
+/** Статус согласования раздела научным руководителем. */
+export type SupervisorStatus = 'none' | 'pending' | 'approved' | 'rejected';
+
 export interface Project {
   id: Id;
   title: string;
@@ -24,6 +27,12 @@ export interface Section {
   contentUpdatedAt?: number;
   /** Время последней логической проверки раздела. */
   checkedAt?: number;
+  /** Статус согласования раздела научным руководителем. */
+  supervisorStatus?: SupervisorStatus;
+  /** Примечание научного руководителя к разделу. */
+  supervisorNote?: string;
+  /** Время последнего изменения статуса согласования. */
+  supervisorAt?: number;
 }
 
 export interface TextVariant {

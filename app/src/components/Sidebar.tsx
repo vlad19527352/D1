@@ -1,7 +1,12 @@
+import { useState } from 'react';
 import { useCheckCounts, useProjectCounts, useSections } from '../db/queries';
 import { needsRecheck } from '../lib/logic';
+import { exportProjectToFile, importProjectFromFile } from '../lib/backup';
+import { JSON_ACCEPT } from '../lib/importFile';
+import { errorMessage } from '../lib/format';
 import { useUi, type TabKey } from '../store/ui';
-import { Badge } from './ui';
+import { Badge, Button } from './ui';
+import { FilePicker } from './FilePicker';
 
 const TABS: { key: TabKey; label: string; hint: string }[] = [
   { key: 'texts', label: 'Тексты', hint: 'Разделы, варианты, diff' },
@@ -22,6 +27,43 @@ export function Sidebar({ projectId }: { projectId: string }) {
   const sections = useSections(projectId);
 
   const toRecheck = sections?.filter(needsRecheck).length ?? 0;
+  const [busy, setBusy] = useState(false);
+  const [backupNote, setBackupNote] = useState('');
+
+  const handleExport = async () => {
+    if (busy) return;
+    setBusy(true);
+    setBackupNote('');
+    try {
+      await exportProjectToFile(projectId);
+      setBackupNote('Файл сохранён');
+    } catch (e) {
+      setBackupNote(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleImport = async (file: File) => {
+    if (busy) return;
+    if (
+      !window.confirm(
+        'Загрузить резервную копию? Все текущие данные проекта (разделы, тексты, источники) будут заменены содержимым файла.',
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setBackupNote('');
+    try {
+      await importProjectFromFile(projectId, file);
+      setBackupNote('Копия загружена');
+    } catch (e) {
+      setBackupNote(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const numbers: Record<TabKey, number | undefined> = {
     texts: counts?.sections,
@@ -64,8 +106,28 @@ export function Sidebar({ projectId }: { projectId: string }) {
         })}
       </nav>
 
-      <div className="border-t border-ink-800 px-2.5 py-2">
-        <Badge tone="ok">IndexedDB</Badge>
+      <div className="space-y-1.5 border-t border-ink-800 px-2 py-2">
+        <div className="flex items-center justify-between gap-2">
+          <Badge tone="ok">IndexedDB</Badge>
+        </div>
+        <Button
+          className="w-full px-2 py-1 text-xs"
+          disabled={busy}
+          onClick={() => void handleExport()}
+          title="Сохранить все данные проекта в JSON-файл"
+        >
+          Сохранить в файл
+        </Button>
+        <FilePicker
+          label={busy ? 'Загрузка…' : 'Загрузить из файла'}
+          title="Загрузить данные проекта из JSON-файла (заменит текущие данные)"
+          accept={JSON_ACCEPT}
+          disabled={busy}
+          onPick={(file) => void handleImport(file)}
+        />
+        {backupNote && (
+          <p className="text-[10px] leading-tight text-slate-500">{backupNote}</p>
+        )}
       </div>
     </aside>
   );
