@@ -9,6 +9,7 @@ import type {
   FindingSeverity,
   LogicRunTrigger,
   SourceKind,
+  SupervisorStatus,
   VariantStatus,
 } from '../db/types';
 
@@ -17,6 +18,24 @@ export const VARIANT_STATUS_LABEL: Record<VariantStatus, string> = {
   review: 'на ревью',
   approved: 'утверждён',
   archived: 'архив',
+};
+
+/** Статус согласования раздела научным руководителем. */
+export const SUPERVISOR_STATUS_LABEL: Record<SupervisorStatus, string> = {
+  none: 'не отправлен',
+  pending: 'у руководителя',
+  approved: 'подтверждён',
+  rejected: 'на доработке',
+};
+
+export const SUPERVISOR_STATUS_TONE: Record<
+  SupervisorStatus,
+  'neutral' | 'ok' | 'warn' | 'err'
+> = {
+  none: 'neutral',
+  pending: 'warn',
+  approved: 'ok',
+  rejected: 'err',
 };
 
 export const VARIANT_STATUS_TONE: Record<VariantStatus, 'neutral' | 'warn' | 'ok'> = {
@@ -81,6 +100,9 @@ export const LOGIC_RULE_LABEL: Record<string, string> = {
   promise_duplicate: 'обещание дублируется',
   text_no_citations: 'нет ссылок в тексте',
   section_needs_recheck: 'нужна повторная проверка',
+  supervisor_pending: 'раздел у научного руководителя',
+  supervisor_rejected: 'раздел возвращён на доработку',
+  supervisor_outdated: 'подтверждение устарело после правки',
   claim_contradicted: 'утверждение противоречит',
   claim_unsupported: 'утверждение без цитаты',
   claim_orphan: 'утверждение без раздела',

@@ -17,8 +17,15 @@ import { InlineEdit } from '../components/InlineEdit';
 import { readTextFile, sectionTitleFromFile } from '../lib/importFile';
 import { errorMessage, textStats } from '../lib/format';
 import { docxFileName, exportDocx } from '../lib/exportDocx';
-import { needsRecheck } from '../lib/logic';
-import { VARIANT_STATUS_LABEL, VARIANT_STATUS_TONE } from '../lib/labels';
+import { isLockedBySupervisor, needsRecheck, supervisorOutdated } from '../lib/logic';
+import {
+  SUPERVISOR_STATUS_LABEL,
+  SUPERVISOR_STATUS_TONE,
+  VARIANT_STATUS_LABEL,
+  VARIANT_STATUS_TONE,
+} from '../lib/labels';
+import { buildStructureTree, flattenStructure } from '../lib/structure';
+import type { SupervisorStatus } from '../db/types';
 
 const EMPTY_SECTIONS_HINT =
   'Создайте раздел и введите его название или загрузите готовый текст файлом — раздел появится автоматически.';
@@ -159,6 +166,9 @@ export function TextsPage({ projectId }: { projectId: string }) {
           variant={variant}
           busy={busy}
           needsRecheckFlag={section ? needsRecheck(section) : false}
+          supervisorStatus={section?.supervisorStatus ?? 'none'}
+          outdated={section ? supervisorOutdated(section) : false}
+          locked={isLockedBySupervisor(section)}
           importAsSection={importAsSection}
           onImportAsSectionChange={setImportAsSection}
           onSelectVariant={setActiveVariantId}
@@ -173,9 +183,34 @@ export function TextsPage({ projectId }: { projectId: string }) {
           </div>
         )}
 
-        {variant ? <VariantEditor key={variant.id} variant={variant} /> : <EmptyState title="Выберите раздел" />}
+        {variant ? (
+          <VariantEditor key={variant.id} variant={variant} locked={isLockedBySupervisor(section)} />
+        ) : (
+          <EmptyState title="Выберите раздел" />
+        )}
       </div>
     </div>
+  );
+}
+
+/** Значок статуса согласования раздела научным руководителем. */
+export function SupervisorMark({ status }: { status: SupervisorStatus }) {
+  if (status === 'none') return null;
+  const symbol = status === 'approved' ? '✓' : status === 'pending' ? '…' : '!';
+  const color =
+    status === 'approved'
+      ? 'text-emerald-400'
+      : status === 'pending'
+        ? 'text-amber-400'
+        : 'text-rose-400';
+  return (
+    <span
+      className={`shrink-0 text-xs font-bold ${color}`}
+      title={`Научный руководитель: ${SUPERVISOR_STATUS_LABEL[status]}`}
+      aria-label={`Научный руководитель: ${SUPERVISOR_STATUS_LABEL[status]}`}
+    >
+      {symbol}
+    </span>
   );
 }
 
@@ -194,6 +229,9 @@ function SectionList({
   onRemove: (id: string) => void;
   onAdd: () => void;
 }) {
+  // Дерево всех уровней: глава → подразделы → подпункты.
+  const nodes = flattenStructure(buildStructureTree(sections));
+
   return (
     <div className="flex w-44 shrink-0 flex-col">
       <div className="mb-2 flex items-center justify-between">
@@ -203,7 +241,7 @@ function SectionList({
         </Button>
       </div>
       <div className="space-y-1 overflow-auto">
-        {sections.map((section) => {
+        {nodes.map(({ section, depth }) => {
           const active = section.id === activeId;
           return (
             <div
@@ -214,13 +252,15 @@ function SectionList({
             >
               <button
                 onClick={() => onSelect(section.id)}
-                className={`min-w-0 flex-1 truncate py-2 text-left text-sm ${
-                  section.parentId ? 'pl-6 pr-3' : 'px-3'
+                className={`min-w-0 flex-1 truncate py-2 pr-2 text-left text-sm ${
+                  depth === 0 ? 'font-medium' : ''
                 } ${active ? 'text-slate-100' : 'text-slate-400'}`}
+                style={{ paddingLeft: 12 + depth * 14 }}
                 title={section.title || 'Без названия'}
               >
                 {section.title || 'Без названия'}
               </button>
+              <SupervisorMark status={section.supervisorStatus ?? 'none'} />
               <button
                 onClick={() => onRemove(section.id)}
                 disabled={busy}
@@ -243,6 +283,9 @@ function VariantToolbar({
   variant,
   busy,
   needsRecheckFlag,
+  supervisorStatus,
+  outdated,
+  locked,
   importAsSection,
   onImportAsSectionChange,
   onSelectVariant,
@@ -254,6 +297,9 @@ function VariantToolbar({
   variant: TextVariant | null;
   busy: boolean;
   needsRecheckFlag: boolean;
+  supervisorStatus: SupervisorStatus;
+  outdated: boolean;
+  locked: boolean;
   importAsSection: boolean;
   onImportAsSectionChange: (value: boolean) => void;
   onSelectVariant: (id: string) => void;
@@ -285,6 +331,13 @@ function VariantToolbar({
         <Badge tone={VARIANT_STATUS_TONE[variant.status]}>{VARIANT_STATUS_LABEL[variant.status]}</Badge>
       )}
       {needsRecheckFlag && <Badge tone="warn">нужна проверка</Badge>}
+      {supervisorStatus !== 'none' && (
+        <Badge tone={supervisorStatus === 'approved' && outdated ? 'warn' : SUPERVISOR_STATUS_TONE[supervisorStatus]}>
+          научрук: {SUPERVISOR_STATUS_LABEL[supervisorStatus]}
+          {supervisorStatus === 'approved' && outdated ? ' · текст изменён' : ''}
+        </Badge>
+      )}
+      {locked && <Badge tone="info">🔒 правка заблокирована</Badge>}
       {variant?.importedFrom && <Badge tone="info">импорт: {variant.importedFrom}</Badge>}
 
       <div className="ml-auto flex items-center gap-2">
@@ -297,8 +350,8 @@ function VariantToolbar({
           />
           новый раздел
         </label>
-        <FilePicker onPick={onImport} disabled={busy} title="Загрузить готовый текст" />
-        <Button onClick={onCreateVersion} disabled={!variant || busy}>
+        <FilePicker onPick={onImport} disabled={busy || locked} title="Загрузить готовый текст" />
+        <Button onClick={onCreateVersion} disabled={!variant || busy || locked}>
           Новая версия
         </Button>
         <Button
@@ -315,6 +368,7 @@ function VariantToolbar({
             value={variant.status}
             onChange={(e) => void updateVariantStatus(variant.id, e.target.value as VariantStatus)}
             className={SELECT_CLASS}
+            disabled={locked}
           >
             {Object.entries(VARIANT_STATUS_LABEL).map(([value, label]) => (
               <option key={value} value={value}>
@@ -328,9 +382,10 @@ function VariantToolbar({
   );
 }
 
-function VariantEditor({ variant }: { variant: TextVariant }) {
+function VariantEditor({ variant, locked }: { variant: TextVariant; locked: boolean }) {
   const [text, setText] = useState(variant.text);
-  const [state, setState] = useState<'saved' | 'saving'>('saved');
+  const [state, setState] = useState<'saved' | 'saving' | 'error'>('saved');
+  const [error, setError] = useState('');
   const timer = useRef<number | undefined>(undefined);
   const latest = useRef(variant.text);
   const dirty = useRef(false);
@@ -339,20 +394,28 @@ function VariantEditor({ variant }: { variant: TextVariant }) {
   useEffect(() => {
     return () => {
       window.clearTimeout(timer.current);
-      if (dirty.current) void saveVariantText(variant.id, latest.current);
+      if (dirty.current) void saveVariantText(variant.id, latest.current).catch(() => undefined);
     };
   }, [variant.id]);
 
   const onChange = (value: string) => {
+    if (locked) return;
     setText(value);
     latest.current = value;
     dirty.current = true;
     setState('saving');
+    setError('');
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(async () => {
-      await saveVariantText(variant.id, value);
-      dirty.current = false;
-      setState('saved');
+      try {
+        await saveVariantText(variant.id, value);
+        dirty.current = false;
+        setState('saved');
+      } catch (e) {
+        dirty.current = false;
+        setState('error');
+        setError(errorMessage(e));
+      }
     }, 600);
   };
 
@@ -361,14 +424,38 @@ function VariantEditor({ variant }: { variant: TextVariant }) {
       <textarea
         value={text}
         onChange={(e) => onChange(e.target.value)}
+        readOnly={locked}
         placeholder="Текст раздела. Начните писать или сгенерируйте через ассистента…"
-        className="min-h-[320px] flex-1 resize-none rounded-lg border border-ink-800 bg-ink-900/50 p-5 font-serif text-[15px] leading-7 text-slate-100 outline-none placeholder:text-slate-600 focus:border-accent/40"
+        className={`min-h-[320px] flex-1 resize-none rounded-lg border border-ink-800 p-5 font-serif text-[15px] leading-7 outline-none placeholder:text-slate-600 ${
+          locked
+            ? 'cursor-not-allowed bg-ink-800/60 text-slate-400'
+            : 'bg-ink-900/50 text-slate-100 focus:border-accent/40'
+        }`}
       />
+      {locked && (
+        <div className="rounded-md border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-300">
+          🔒 Текст подтверждён научным руководителем — правка заблокирована. Чтобы изменить текст,
+          переведите раздел в статус «у руководителя» (вкладка «Карта»).
+        </div>
+      )}
+      {error && (
+        <div className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+          {error}
+        </div>
+      )}
       <div className="flex items-center gap-4 text-xs text-slate-500">
         <span>{stats.chars} знаков</span>
         <span>{stats.words} слов</span>
-        <span className={`ml-auto ${state === 'saving' ? 'text-amber-400' : 'text-emerald-400'}`}>
-          {state === 'saving' ? 'Сохранение…' : 'Сохранено'}
+        <span
+          className={`ml-auto ${
+            state === 'error'
+              ? 'text-rose-400'
+              : state === 'saving'
+                ? 'text-amber-400'
+                : 'text-emerald-400'
+          }`}
+        >
+          {state === 'error' ? 'Не сохранено' : state === 'saving' ? 'Сохранение…' : 'Сохранено'}
         </span>
       </div>
     </div>

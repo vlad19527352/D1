@@ -18,7 +18,7 @@ import {
   type ClaimInit,
   type SourceDraft,
 } from './factories';
-import { evaluateLogic } from '../lib/logic';
+import { evaluateLogic, isLockedBySupervisor } from '../lib/logic';
 import { DEFAULT_INSTRUCTIONS } from '../lib/assistant/instructions';
 import type {
   AssistantInstruction,
@@ -35,6 +35,7 @@ import type {
   Section,
   SectionContract,
   Source,
+  SupervisorStatus,
   TextVariant,
 } from './types';
 
@@ -69,6 +70,7 @@ export async function createSection(
 
 /** Добавляет новую версию текста на основе текущей. */
 export async function createNextVariant(source: TextVariant): Promise<TextVariant> {
+  await assertSectionEditable(source.sectionId);
   const variants = await db.variants.where('sectionId').equals(source.sectionId).toArray();
   const variant = makeVariant({
     projectId: source.projectId,
@@ -90,6 +92,7 @@ export async function createVariantFromText(params: {
   parentVariantId?: string | null;
   importedFrom?: string;
 }): Promise<TextVariant> {
+  await assertSectionEditable(params.sectionId);
   const variants = await db.variants.where('sectionId').equals(params.sectionId).toArray();
   const variant = makeVariant({ ...params, version: nextVersionOf(variants) });
   await db.variants.add(variant);
@@ -99,8 +102,23 @@ export async function createVariantFromText(params: {
 
 export async function saveVariantText(variantId: string, text: string): Promise<void> {
   const variant = await db.variants.get(variantId);
+  if (variant) await assertSectionEditable(variant.sectionId);
   await db.variants.update(variantId, { text, updatedAt: Date.now() });
   if (variant) await touchSectionContent(variant.sectionId);
+}
+
+/**
+ * Проверяет, что текст раздела можно менять: раздел, подтверждённый научным
+ * руководителем, заблокирован до повторного согласования (статус «у руководителя»).
+ */
+async function assertSectionEditable(sectionId: string): Promise<void> {
+  const section = await db.sections.get(sectionId);
+  if (section && isLockedBySupervisor(section)) {
+    throw new Error(
+      'Текст раздела подтверждён научным руководителем — правка заблокирована. ' +
+        'Чтобы изменить текст, переведите раздел в статус «у руководителя» (вкладка «Карта»).',
+    );
+  }
 }
 
 /** Отмечает, что текст раздела изменился: шлюз потребует повторной проверки. */
@@ -112,11 +130,24 @@ export async function updateVariantStatus(
   variantId: string,
   status: TextVariant['status'],
 ): Promise<void> {
+  const variant = await db.variants.get(variantId);
+  if (variant) await assertSectionEditable(variant.sectionId);
   await db.variants.update(variantId, { status });
 }
 
 export async function saveSectionTitle(sectionId: string, title: string): Promise<void> {
   await db.sections.update(sectionId, { title });
+}
+
+/** Ставит статус согласования раздела научным руководителем (и примечание, если есть). */
+export async function setSupervisorStatus(
+  sectionId: string,
+  status: SupervisorStatus,
+  note?: string,
+): Promise<void> {
+  const patch: Partial<Section> = { supervisorStatus: status, supervisorAt: Date.now() };
+  if (note !== undefined) patch.supervisorNote = note;
+  await db.sections.update(sectionId, patch);
 }
 
 export async function deleteSectionCascade(sectionId: string): Promise<void> {
@@ -497,6 +528,7 @@ export async function createVariantFromAssistant(params: {
   prompt: string;
   runId?: string | null;
 }): Promise<TextVariant> {
+  await assertSectionEditable(params.sectionId);
   const variants = await db.variants.where('sectionId').equals(params.sectionId).toArray();
   const latest = variants.reduce<TextVariant | undefined>(
     (max, variant) => (!max || variant.version > max.version ? variant : max),

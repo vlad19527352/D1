@@ -39,6 +39,22 @@ export function needsRecheck(section: Section): boolean {
   return section.contentUpdatedAt > section.checkedAt;
 }
 
+/** Раздел подтверждён научным руководителем, но текст после этого менялся. */
+export function supervisorOutdated(section: Section): boolean {
+  if (section.supervisorStatus !== 'approved') return false;
+  if (!section.contentUpdatedAt) return false;
+  return section.contentUpdatedAt > (section.supervisorAt ?? 0);
+}
+
+/**
+ * Текст раздела подтверждён научным руководителем и после подтверждения не менялся —
+ * правка текста заблокирована, пока раздел не отправлен на повторное согласование.
+ */
+export function isLockedBySupervisor(section: Section | null | undefined): boolean {
+  if (!section || section.supervisorStatus !== 'approved') return false;
+  return !supervisorOutdated(section);
+}
+
 const CITATION_RE = /\[\d+(?:\s*[,;–—-]\s*\d+)*\]/;
 
 /** Значимые слова строки: без коротких служебных слов. */
@@ -97,6 +113,38 @@ export function evaluateLogic(input: LogicInput): LogicFinding[] {
     const variant = latest.get(section.id);
     const text = variant?.text ?? '';
     const title = section.title || 'Без названия';
+
+    // Согласование научным руководителем: проверяется независимо от контракта.
+    if (text.trim()) {
+      if (section.supervisorStatus === 'pending') {
+        findings.push(
+          finding(
+            'supervisor_pending',
+            'info',
+            `Раздел «${title}» находится на рассмотрении у научного руководителя.`,
+            { sectionId: section.id },
+          ),
+        );
+      } else if (section.supervisorStatus === 'rejected') {
+        findings.push(
+          finding(
+            'supervisor_rejected',
+            'warn',
+            `Раздел «${title}» возвращён научным руководителем на доработку.`,
+            { sectionId: section.id, excerpt: (section.supervisorNote ?? '').slice(0, 160) },
+          ),
+        );
+      } else if (supervisorOutdated(section)) {
+        findings.push(
+          finding(
+            'supervisor_outdated',
+            'warn',
+            `Раздел «${title}» подтверждён научным руководителем, но текст изменён после подтверждения — требуется повторное согласование.`,
+            { sectionId: section.id },
+          ),
+        );
+      }
+    }
 
     if (!contract) {
       if (text.trim()) {
@@ -198,6 +246,7 @@ export function evaluateLogic(input: LogicInput): LogicFinding[] {
         ),
       );
     }
+
   }
 
   for (const [key, owners] of promiseOwners) {

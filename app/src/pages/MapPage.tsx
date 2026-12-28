@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useContracts, useSections } from '../db/queries';
-import type { Section, SectionContract } from '../db/types';
-import { ensureContract, saveContract } from '../db/ops';
-import { needsRecheck } from '../lib/logic';
-import { Badge, Button, EmptyState } from '../components/ui';
+import type { Section, SectionContract, SupervisorStatus } from '../db/types';
+import { ensureContract, saveContract, setSupervisorStatus } from '../db/ops';
+import { needsRecheck, supervisorOutdated } from '../lib/logic';
+import { Badge, Button, EmptyState, SELECT_CLASS } from '../components/ui';
 import { InlineEdit } from '../components/InlineEdit';
 import { errorMessage } from '../lib/format';
+import { SUPERVISOR_STATUS_LABEL, SUPERVISOR_STATUS_TONE } from '../lib/labels';
 
 /**
  * Карта документа: контракт каждого раздела (цель, тезис, обещания, термины,
@@ -83,6 +84,63 @@ export function MapPage({ projectId }: { projectId: string }) {
   );
 }
 
+/** Бейдж статуса согласования раздела научным руководителем. */
+function SupervisorBadge({ status, outdated }: { status: SupervisorStatus; outdated?: boolean }) {
+  if (status === 'none') return null;
+  return (
+    <Badge tone={status === 'approved' && outdated ? 'warn' : SUPERVISOR_STATUS_TONE[status]}>
+      научрук: {SUPERVISOR_STATUS_LABEL[status]}
+      {status === 'approved' && outdated ? ' · текст изменён' : ''}
+    </Badge>
+  );
+}
+
+/** Управление статусом согласования: выбор статуса и примечание руководителя. */
+function SupervisorControls({ section }: { section: Section }) {
+  const status = section.supervisorStatus ?? 'none';
+  return (
+    <div className="mt-3 rounded-md border border-ink-800 bg-ink-900/30 p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs uppercase tracking-wide text-slate-500">
+          Согласование научным руководителем
+        </span>
+        <select
+          value={status}
+          onChange={(e) =>
+            void setSupervisorStatus(section.id, e.target.value as SupervisorStatus)
+          }
+          className={`${SELECT_CLASS} ml-auto`}
+          title="Статус согласования раздела научным руководителем"
+        >
+          {Object.entries(SUPERVISOR_STATUS_LABEL).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <label className="mt-2 block">
+        <span className="mb-1 block text-xs uppercase tracking-wide text-slate-500">
+          Примечание руководителя
+        </span>
+        <InlineEdit
+          key={`${section.id}-supervisor-note`}
+          value={section.supervisorNote ?? ''}
+          multiline
+          onCommit={(note) => void setSupervisorStatus(section.id, status, note.trim())}
+          placeholder="Замечания и правки научного руководителя…"
+          className="w-full py-1 text-sm text-slate-300"
+        />
+      </label>
+      {section.supervisorAt && (
+        <p className="mt-1 text-[11px] text-slate-500">
+          Статус обновлён: {new Date(section.supervisorAt).toLocaleString('ru-RU')}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function ContractCard({
   section,
   sections,
@@ -103,6 +161,7 @@ function ContractCard({
       <div className="rounded-lg border border-dashed border-ink-700 bg-ink-900/20 p-4">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-medium text-slate-200">{title}</span>
+          <SupervisorBadge status={section.supervisorStatus ?? 'none'} outdated={supervisorOutdated(section)} />
           {needsRecheck(section) && <Badge tone="warn">требует проверки</Badge>}
           <Button className="ml-auto" disabled={busy} onClick={onEnsure}>
             Создать контракт
@@ -111,6 +170,7 @@ function ContractCard({
         <p className="mt-2 text-xs text-slate-500">
           Контракта пока нет: проверка логики отметит раздел как неподготовленный.
         </p>
+        <SupervisorControls section={section} />
       </div>
     );
   }
@@ -151,6 +211,7 @@ function ContractCard({
         ) : (
           <Badge tone="neutral">черновик контракта</Badge>
         )}
+        <SupervisorBadge status={section.supervisorStatus ?? 'none'} outdated={supervisorOutdated(section)} />
         {needsRecheck(section) && <Badge tone="warn">требует проверки</Badge>}
         <Button
           className="ml-auto"
@@ -236,6 +297,8 @@ function ContractCard({
             className="w-full py-1 text-sm text-slate-300"
           />
         </label>
+
+        <SupervisorControls section={section} />
 
         <div>
           <p className="mb-1 text-xs uppercase tracking-wide text-slate-500">Опирается на разделы</p>
