@@ -16,14 +16,16 @@ from __future__ import annotations
 import json
 import re
 import sys
-import zipfile
 from collections import defaultdict
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-CHAPTER_FILE = ROOT / "Глава1.docx"
-BIBLIO_FILE = ROOT / "Список использованных источников и литературы для 1 главы.docx"
-OUT_DIR = ROOT / "data"
+from _common import (
+    BIBLIO_FILE,
+    CATEGORY_HINTS_AUDIT,
+    CHAPTER_FILE,
+    DATA_DIR,
+    extract_paragraphs,
+    is_category_heading,
+)
 
 # Границы разделов определяются по заголовкам в тексте.
 SECTION_TITLES = [
@@ -36,36 +38,6 @@ SECTION_TITLES = [
 ]
 
 CITATION_RE = re.compile(r"\[(\d+(?:\s*[,;–—-]\s*\d+)*)\]")
-CATEGORY_HINTS = (
-    "Нормативные правовые акты",
-    "Монографии и учебные пособия",
-    "Диссертационные исследования",
-    "Научные статьи и журнальные публикации",
-    "Статистические источники и справочные материалы",
-    "Интернет-источники и электронные ресурсы",
-)
-
-
-def extract_paragraphs(docx_path: Path) -> list[dict]:
-    """Извлекает параграфы из word/document.xml в порядке документа."""
-    with zipfile.ZipFile(docx_path) as z:
-        xml = z.read("word/document.xml").decode("utf-8")
-
-    paragraphs: list[dict] = []
-    # Параграфы внутри таблиц тоже попадают сюда; для аудита это нормально.
-    for m in re.finditer(r"<w:p[ >].*?</w:p>", xml, re.S):
-        block = m.group(0)
-        texts = re.findall(r"<w:t[^>]*>(.*?)</w:t>", block, re.S)
-        text = "".join(texts)
-        text = (
-            text.replace("&amp;", "&")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", '"')
-            .replace("&apos;", "'")
-        )
-        paragraphs.append({"index": len(paragraphs), "text": text})
-    return paragraphs
 
 
 def split_sections(paragraphs: list[dict]) -> list[dict]:
@@ -142,7 +114,7 @@ def parse_bibliography(paragraphs: list[dict]) -> dict:
         if not text:
             continue
 
-        if text in CATEGORY_HINTS:
+        if is_category_heading(text, CATEGORY_HINTS_AUDIT):
             category = text
             continue
 
@@ -246,7 +218,7 @@ def main() -> None:
     biblio_paragraphs = extract_paragraphs(BIBLIO_FILE)
     bibliography = parse_bibliography(biblio_paragraphs)
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
 
     chapter_data = {
         "file": CHAPTER_FILE.name,
@@ -262,20 +234,20 @@ def main() -> None:
             for s in sections
         ],
     }
-    (OUT_DIR / "chapter1_audit.json").write_text(
+    (DATA_DIR / "chapter1_audit.json").write_text(
         json.dumps(chapter_data, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    (OUT_DIR / "bibliography1_audit.json").write_text(
+    (DATA_DIR / "bibliography1_audit.json").write_text(
         json.dumps(bibliography, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    (OUT_DIR / "audit_report.md").write_text(
+    (DATA_DIR / "audit_report.md").write_text(
         build_report(sections, bibliography), encoding="utf-8"
     )
 
     print("Готово.")
-    print(f"  {OUT_DIR / 'chapter1_audit.json'}")
-    print(f"  {OUT_DIR / 'bibliography1_audit.json'}")
-    print(f"  {OUT_DIR / 'audit_report.md'}")
+    print(f"  {DATA_DIR / 'chapter1_audit.json'}")
+    print(f"  {DATA_DIR / 'bibliography1_audit.json'}")
+    print(f"  {DATA_DIR / 'audit_report.md'}")
 
 
 if __name__ == "__main__":

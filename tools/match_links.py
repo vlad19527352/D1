@@ -19,10 +19,7 @@ import json
 import re
 import sys
 from collections import Counter
-from pathlib import Path
-
-ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "data"
+from _common import DATA_DIR, load_json
 
 STOPWORDS = {
     "который", "которая", "которое", "которые", "которых", "которым", "которыми",
@@ -63,10 +60,6 @@ def normalize(text: str) -> list[str]:
             t = t[:5]
         result.append(t)
     return result
-
-
-def load_json(name: str):
-    return json.loads((DATA / name).read_text(encoding="utf-8"))
 
 
 def main() -> None:
@@ -201,7 +194,7 @@ def main() -> None:
         "simple": simple_matches,
         "hyper": matches,
     }
-    (DATA / "link_matches.json").write_text(
+    (DATA_DIR / "link_matches.json").write_text(
         json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
@@ -209,7 +202,7 @@ def main() -> None:
     print("Уникальных гиперссылок (1.1–1.4):", len(matches))
     print("С кандидатами по словам:", sum(1 for m in matches if m["candidates"]))
     print("Без кандидатов:", sum(1 for m in matches if not m["candidates"]))
-    print("Файл:", DATA / "link_matches.json")
+    print("Файл:", DATA_DIR / "link_matches.json")
 
 
 if __name__ == "__main__":

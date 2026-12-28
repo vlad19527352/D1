@@ -1,21 +1,16 @@
 import type { LlmChunk, LlmRequest, LlmStream, LlmTokens } from './types';
+import { llmErrorMessage, type ErrorContext } from './errors';
+
+// Подсказки для сообщений об ошибках OpenAI-совместимого API.
+const ERROR_CONTEXT: ErrorContext = {
+  provider: 'модели',
+  keyHint: 'Проверьте ключ в настройках ассистента.',
+  notFoundHint: 'Проверьте название модели и baseUrl.',
+};
 
 /** Человекочитаемая расшифровка ошибок OpenAI-совместимого API. */
 function openAiErrorMessage(status: number, body: string): string {
-  let detail = '';
-  try {
-    const parsed = JSON.parse(body) as { error?: { message?: string } };
-    detail = parsed?.error?.message ?? '';
-  } catch {
-    detail = body.slice(0, 200);
-  }
-
-  if (status === 401) return 'Неверный API-ключ (401). Проверьте ключ в настройках ассистента.';
-  if (status === 403) return 'Доступ запрещён (403). Проверьте ключ и права на модель.';
-  if (status === 404) return 'Модель или адрес API не найдены (404). Проверьте название модели и baseUrl.';
-  if (status === 429) return 'Превышен лимит запросов или закончилась квота (429). Попробуйте позже.';
-  if (status >= 500) return `Сервер модели вернул ошибку ${status}. Попробуйте позже.`;
-  return detail ? `Ошибка API (${status}): ${detail}` : `Ошибка API (${status}).`;
+  return llmErrorMessage(status, body, ERROR_CONTEXT);
 }
 
 interface StreamChunk {

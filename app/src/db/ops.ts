@@ -372,6 +372,31 @@ function toEntryRef(raw: RawIssue): BibEntryRef {
 }
 
 /**
+ * Превращает запись о проблемной ссылке (broken/ambiguous) в CheckIssue.
+ * Оба вида отличаются только kind, поэтому разбор полей общий.
+ */
+function makeLinkIssue(
+  projectId: string,
+  runId: string,
+  kind: CheckIssueKind,
+  raw: RawIssue,
+): CheckIssue {
+  return makeCheckIssue({
+    projectId,
+    runId,
+    kind,
+    section: raw.section ?? '',
+    paragraph: raw.paragraph ?? null,
+    shown: raw.shown ?? '',
+    number: raw.number ?? null,
+    url: raw.url ?? '',
+    context: raw.context ?? '',
+    reason: raw.reason ?? '',
+    candidates: (raw.found ?? []).map(toEntryRef),
+  });
+}
+
+/**
  * Загружает результат сверки (link_issues.json) в локальную базу.
  * Предыдущая сверка проекта заменяется целиком.
  */
@@ -411,36 +436,8 @@ export async function importLinkCheck(
   });
 
   const issues = [
-    ...broken.map((raw) =>
-      makeCheckIssue({
-        projectId,
-        runId: run.id,
-        kind: 'broken_link' as CheckIssueKind,
-        section: raw.section ?? '',
-        paragraph: raw.paragraph ?? null,
-        shown: raw.shown ?? '',
-        number: raw.number ?? null,
-        url: raw.url ?? '',
-        context: raw.context ?? '',
-        reason: raw.reason ?? '',
-        candidates: (raw.found ?? []).map(toEntryRef),
-      }),
-    ),
-    ...ambiguous.map((raw) =>
-      makeCheckIssue({
-        projectId,
-        runId: run.id,
-        kind: 'ambiguous_link' as CheckIssueKind,
-        section: raw.section ?? '',
-        paragraph: raw.paragraph ?? null,
-        shown: raw.shown ?? '',
-        number: raw.number ?? null,
-        url: raw.url ?? '',
-        context: raw.context ?? '',
-        reason: raw.reason ?? '',
-        candidates: (raw.found ?? []).map(toEntryRef),
-      }),
-    ),
+    ...broken.map((raw) => makeLinkIssue(projectId, run.id, 'broken_link', raw)),
+    ...ambiguous.map((raw) => makeLinkIssue(projectId, run.id, 'ambiguous_link', raw)),
     ...unused.map((raw) =>
       makeCheckIssue({
         projectId,

@@ -14,15 +14,9 @@ import { Badge, Button, SELECT_CLASS } from '../components/ui';
 import { AssistantWork } from '../components/AssistantWork';
 import { PROVIDER_LIST, providerDef } from '../lib/assistant';
 import { ASSISTANT_ACTION_LABEL } from '../lib/labels';
+import { ActionSelect, ScopeSelect, SectionSelect } from '../components/InstructionFields';
 import { errorMessage } from '../lib/format';
-
-const ACTIONS: AssistantAction[] = [
-  'generate_section',
-  'rewrite_paragraph',
-  'pick_quotes',
-  'critique',
-  'extract_claims',
-];
+import { useAsyncAction, useFlashNote } from '../lib/hooks';
 
 const SCOPE_LABEL: Record<InstructionScope, string> = {
   global: 'Всегда',
@@ -68,10 +62,12 @@ export function AssistantPage({ projectId }: { projectId: string }) {
   const [newBody, setNewBody] = useState('');
   const [newScope, setNewScope] = useState<InstructionScope>('global');
 
-  const [savedNote, setSavedNote] = useState('');
-  const [profileNote, setProfileNote] = useState('');
-  const [instructionNote, setInstructionNote] = useState('');
-  const [error, setError] = useState('');
+  // Короткие заметки об успешном сохранении: показываются 2,5 с и гаснут сами.
+  const { note: savedNote, show: showSavedNote, clear: clearSavedNote } = useFlashNote();
+  const { note: profileNote, show: showProfileNote } = useFlashNote();
+  const { note: instructionNote, show: showInstructionNote, clear: clearInstructionNote } = useFlashNote();
+  // error + run для действий страницы: ошибка показывается вверху, run ловит исключения.
+  const { error, setError, run } = useAsyncAction();
   const [testState, setTestState] = useState<'idle' | 'testing' | 'ok' | 'error'>('idle');
   const [testMessage, setTestMessage] = useState('');
 
@@ -116,11 +112,11 @@ export function AssistantPage({ projectId }: { projectId: string }) {
     setApiKey(nextKeys[next] ?? '');
     setTestState('idle');
     setTestMessage('');
-    setSavedNote('');
+    clearSavedNote();
   };
 
-  const saveProvider = async () => {
-    try {
+  const saveProvider = () =>
+    run(async () => {
       const nextKeys = { ...keys, [provider]: apiKey };
       const patch: Partial<AssistantSettings> = {
         provider,
@@ -134,16 +130,11 @@ export function AssistantPage({ projectId }: { projectId: string }) {
       };
       await saveAssistantSettings(patch);
       setKeys(nextKeys);
-      setSavedNote('Настройки провайдера сохранены');
-      setError('');
-      window.setTimeout(() => setSavedNote(''), 2500);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
+      showSavedNote('Настройки провайдера сохранены');
+    });
 
-  const saveVolume = async () => {
-    try {
+  const saveVolume = () =>
+    run(async () => {
       const min = Math.max(50, Number(minWords) || 1000);
       const max = Math.max(min, Number(maxWords) || 1500);
       const count = Math.max(2, Math.min(20, Number(paragraphs) || 6));
@@ -151,27 +142,19 @@ export function AssistantPage({ projectId }: { projectId: string }) {
       setMinWords(String(min));
       setMaxWords(String(max));
       setParagraphs(String(count));
-      setSavedNote('Требования к объёму сохранены');
-      setError('');
-      window.setTimeout(() => setSavedNote(''), 2500);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
+      showSavedNote('Требования к объёму сохранены');
+    });
 
-  const toggleCritic = async (value: boolean) => {
+  const toggleCritic = (value: boolean) => {
     setCriticEnabled(value);
-    try {
+    return run(async () => {
       await saveAssistantSettings({ criticEnabled: value });
-      setSavedNote(
+      showSavedNote(
         value
           ? 'LLM-критик включён: шлюз будет вызывать модель'
           : 'LLM-критик выключен: шлюз работает только на правилах',
       );
-      window.setTimeout(() => setSavedNote(''), 2500);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+    });
   };
 
   const testConnection = async () => {
@@ -192,21 +175,16 @@ export function AssistantPage({ projectId }: { projectId: string }) {
     }
   };
 
-  const saveProfile = async () => {
-    try {
+  const saveProfile = () =>
+    run(async () => {
       await saveProjectProfile(projectId, {
         researchQuestion,
         styleGuide,
         glossary,
         targetVolume,
       });
-      setProfileNote('Профиль проекта сохранён');
-      setError('');
-      window.setTimeout(() => setProfileNote(''), 2500);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
+      showProfileNote('Профиль проекта сохранён');
+    });
 
   const startEdit = (item: AssistantInstruction) => {
     setEditing(item.id);
@@ -215,11 +193,11 @@ export function AssistantPage({ projectId }: { projectId: string }) {
     setDraftScope(item.scope);
     setDraftAction(item.action ?? 'generate_section');
     setDraftSection(item.sectionId ?? '');
-    setInstructionNote('');
+    clearInstructionNote();
   };
 
-  const commitEdit = async (item: AssistantInstruction) => {
-    try {
+  const commitEdit = (item: AssistantInstruction) =>
+    run(async () => {
       await saveInstruction(projectId, {
         id: item.id,
         title: draftTitle.trim() || item.title,
@@ -229,16 +207,12 @@ export function AssistantPage({ projectId }: { projectId: string }) {
         sectionId: draftScope === 'section' ? draftSection || null : null,
       });
       setEditing(null);
-      setInstructionNote('Инструкция сохранена');
-      window.setTimeout(() => setInstructionNote(''), 2500);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
+      showInstructionNote('Инструкция сохранена');
+    });
 
-  const addInstruction = async () => {
-    if (!newBody.trim()) return;
-    try {
+  const addInstruction = () =>
+    run(async () => {
+      if (!newBody.trim()) return;
       await saveInstruction(projectId, {
         scope: newScope,
         action: newScope === 'action' ? draftAction : null,
@@ -250,32 +224,21 @@ export function AssistantPage({ projectId }: { projectId: string }) {
       setNewTitle('');
       setNewBody('');
       setNewScope('global');
-      setInstructionNote('Инструкция добавлена');
-      window.setTimeout(() => setInstructionNote(''), 2500);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
+      showInstructionNote('Инструкция добавлена');
+    });
 
-  const removeInstruction = async (id: string) => {
-    try {
+  const removeInstruction = (id: string) =>
+    run(async () => {
       await deleteInstruction(id);
       setEditing(null);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
+    });
 
-  const resetToTemplates = async () => {
-    try {
+  const resetToTemplates = () =>
+    run(async () => {
       await resetInstructions(projectId);
       setEditing(null);
-      setInstructionNote('Инструкции сброшены к шаблонам');
-      window.setTimeout(() => setInstructionNote(''), 2500);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
+      showInstructionNote('Инструкции сброшены к шаблонам');
+    });
 
   if (!settings || !project) {
     return <div className="p-6 text-sm text-slate-500">Загрузка…</div>;
@@ -509,41 +472,16 @@ export function AssistantPage({ projectId }: { projectId: string }) {
                       className="w-full rounded-md border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-slate-100 outline-none focus:border-accent/60"
                     />
                     <div className="grid gap-2 sm:grid-cols-3">
-                      <select
-                        value={draftScope}
-                        onChange={(e) => setDraftScope(e.target.value as InstructionScope)}
-                        className={`w-full ${SELECT_CLASS}`}
-                      >
-                        <option value="global">Всегда</option>
-                        <option value="action">Действие</option>
-                        <option value="section">Раздел</option>
-                      </select>
+                      <ScopeSelect value={draftScope} onChange={setDraftScope} />
                       {draftScope === 'action' && (
-                        <select
-                          value={draftAction}
-                          onChange={(e) => setDraftAction(e.target.value as AssistantAction)}
-                          className={`w-full ${SELECT_CLASS}`}
-                        >
-                          {ACTIONS.map((a) => (
-                            <option key={a} value={a}>
-                              {ASSISTANT_ACTION_LABEL[a]}
-                            </option>
-                          ))}
-                        </select>
+                        <ActionSelect value={draftAction} onChange={setDraftAction} />
                       )}
                       {draftScope === 'section' && (
-                        <select
+                        <SectionSelect
                           value={draftSection}
-                          onChange={(e) => setDraftSection(e.target.value)}
-                          className={`w-full ${SELECT_CLASS}`}
-                        >
-                          <option value="">— выберите раздел —</option>
-                          {(sections ?? []).map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.title || 'Без названия'}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={setDraftSection}
+                          sections={sections}
+                        />
                       )}
                     </div>
                     <textarea
@@ -580,40 +518,15 @@ export function AssistantPage({ projectId }: { projectId: string }) {
               placeholder="Название"
               className="rounded-md border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-slate-100 outline-none focus:border-accent/60"
             />
-            <select
-              value={newScope}
-              onChange={(e) => setNewScope(e.target.value as InstructionScope)}
-              className={`w-full ${SELECT_CLASS}`}
-            >
-              <option value="global">Всегда</option>
-              <option value="action">Действие</option>
-              <option value="section">Раздел</option>
-            </select>
+            <ScopeSelect value={newScope} onChange={setNewScope} />
             {newScope === 'action' ? (
-              <select
-                value={draftAction}
-                onChange={(e) => setDraftAction(e.target.value as AssistantAction)}
-                className={`w-full ${SELECT_CLASS}`}
-              >
-                {ACTIONS.map((a) => (
-                  <option key={a} value={a}>
-                    {ASSISTANT_ACTION_LABEL[a]}
-                  </option>
-                ))}
-              </select>
+              <ActionSelect value={draftAction} onChange={setDraftAction} />
             ) : newScope === 'section' ? (
-              <select
+              <SectionSelect
                 value={draftSection}
-                onChange={(e) => setDraftSection(e.target.value)}
-                className={`w-full ${SELECT_CLASS}`}
-              >
-                <option value="">— выберите раздел —</option>
-                {(sections ?? []).map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.title || 'Без названия'}
-                  </option>
-                ))}
-              </select>
+                onChange={setDraftSection}
+                sections={sections}
+              />
             ) : (
               <span className="text-xs text-slate-600 sm:col-span-1" />
             )}

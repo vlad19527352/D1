@@ -18,6 +18,7 @@ import {
   providerDef,
 } from '../lib/assistant';
 import { errorMessage } from '../lib/format';
+import { useAsyncAction } from '../lib/hooks';
 import {
   ASSISTANT_ACTION_HINT,
   ASSISTANT_ACTION_LABEL,
@@ -68,8 +69,8 @@ export function AssistantWork({ projectId }: { projectId: string }) {
   const [input, setInput] = useState('');
   const [output, setOutput] = useState('');
   const [streaming, setStreaming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  // busy + error для применения результата (генерация идёт через streaming).
+  const { busy, error, setError, run } = useAsyncAction();
   const [note, setNote] = useState('');
   const [currentRunId, setCurrentRunId] = useState<string | null>(null);
 
@@ -180,10 +181,10 @@ export function AssistantWork({ projectId }: { projectId: string }) {
     abortRef.current?.abort();
   };
 
-  const applyVariant = async () => {
-    if (busy || !currentRunId || !sectionId || !output.trim()) return;
-    setBusy(true);
-    try {
+  /** Применить ответ модели как новую версию раздела и прогнать шлюз логики. */
+  const applyVariant = () =>
+    run(async () => {
+      if (!currentRunId || !sectionId || !output.trim()) return;
       const variant = await createVariantFromAssistant({
         projectId,
         sectionId,
@@ -195,29 +196,17 @@ export function AssistantWork({ projectId }: { projectId: string }) {
       await runLogicCheck(projectId, 'change');
       setActiveVariantId(variant.id);
       setNote(`Создана версия v${variant.version}. Шлюз логики запущен (правила).`);
-      setError('');
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
-  const applyClaims = async () => {
-    if (busy || !output.trim()) return;
-    setBusy(true);
-    try {
+  /** Добавить из ответа модели извлечённые утверждения в реестр раздела. */
+  const applyClaims = () =>
+    run(async () => {
+      if (!output.trim()) return;
       const items = parseClaimsJson(output);
       const created = await addExtractedClaims(projectId, sectionId, items);
       await runLogicCheck(projectId, 'change');
       setNote(`Добавлено утверждений: ${created.length}. Шлюз логики запущен.`);
-      setError('');
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   const openRun = (runId: string, response: string) => {
     setOutput(response);

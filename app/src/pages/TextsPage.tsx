@@ -18,6 +18,7 @@ import { FilePicker } from '../components/FilePicker';
 import { InlineEdit } from '../components/InlineEdit';
 import { readTextFile, sectionTitleFromFile } from '../lib/importFile';
 import { errorMessage, textStats } from '../lib/format';
+import { useAsyncAction } from '../lib/hooks';
 import { docxFileName, exportDocx } from '../lib/exportDocx';
 import { isLockedBySupervisor, needsRecheck, supervisorOutdated } from '../lib/logic';
 import {
@@ -33,10 +34,10 @@ const EMPTY_SECTIONS_HINT =
   'Создайте раздел и введите его название или загрузите готовый текст файлом — раздел появится автоматически.';
 
 export function TextsPage({ projectId }: { projectId: string }) {
-  const [busy, setBusy] = useState(false);
   const [importAsSection, setImportAsSection] = useState(false);
-  const [importError, setImportError] = useState('');
   const [splitNote, setSplitNote] = useState('');
+  // busy + ошибка импорта/разделения; runBusy блокирует повторный запуск.
+  const { busy, error: importError, setError: setImportError, run: runBusy } = useAsyncAction();
 
   const sections = useSections(projectId);
   const activeSectionId = useUi((s) => s.activeSectionId);
@@ -52,18 +53,6 @@ export function TextsPage({ projectId }: { projectId: string }) {
     if (!variants || variants.length === 0) return null;
     return variants.find((v) => v.id === activeVariantId) ?? variants[variants.length - 1];
   }, [variants, activeVariantId]);
-
-  const runBusy = async (action: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await action();
-    } catch (error) {
-      setImportError(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const selectSection = (id: string | null) => {
     setActiveSectionId(id);

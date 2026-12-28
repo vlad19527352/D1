@@ -14,7 +14,8 @@ import { Badge, Button, EmptyState, SELECT_CLASS } from '../components/ui';
 import { FilePicker } from '../components/FilePicker';
 import { InlineEdit } from '../components/InlineEdit';
 import { JSON_ACCEPT, readJsonFile } from '../lib/importFile';
-import { errorMessage, formatDateTime } from '../lib/format';
+import { formatDateTime } from '../lib/format';
+import { useAsyncAction } from '../lib/hooks';
 import {
   CHECK_KIND_LABEL,
   CHECK_KIND_TONE,
@@ -46,26 +47,13 @@ function sectionTitle(section: string): string {
 }
 
 export function CheckPage({ projectId }: { projectId: string }) {
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
 
   const run = useCheckRun(projectId);
   const issues = useCheckIssues(projectId);
-
-  const runBusy = async (action: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await action();
-      setError('');
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  // Общая обёртка: флаг busy, текст ошибки и защита от повторного запуска.
+  const { busy, error, run: runBusy } = useAsyncAction();
 
   const handleImport = (file: File) =>
     runBusy(async () => {
@@ -245,21 +233,7 @@ function IssueCard({ issue, sources }: { issue: CheckIssue; sources: BibEntryRef
   const [selected, setSelected] = useState<string>(
     issue.entryIndex != null ? String(issue.entryIndex) : '',
   );
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  const runBusy = async (action: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await action();
-      setError('');
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { busy, error, run: runBusy } = useAsyncAction();
 
   const bind = (index: number) =>
     runBusy(async () => {

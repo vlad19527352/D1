@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useProjectQuotes, useProjectSources } from '../db/queries';
 import { createQuote, deleteQuote } from '../db/ops';
 import { Badge, Button, EmptyState, SELECT_CLASS } from '../components/ui';
-import { errorMessage, sourceLabel } from '../lib/format';
+import { sourceLabel } from '../lib/format';
+import { useAsyncAction } from '../lib/hooks';
 
 const COMPACT_INPUT_CLASS =
   'rounded-md border border-ink-700 bg-ink-950 px-2 py-1.5 text-sm outline-none placeholder:text-slate-600';
@@ -12,24 +13,21 @@ export function QuotesPage({ projectId }: { projectId: string }) {
   const [text, setText] = useState('');
   const [page, setPage] = useState('');
   const [tag, setTag] = useState('');
-  const [error, setError] = useState('');
+  // error + run для добавления цитаты (защита от двойного клика и перехват ошибки).
+  const { error, run } = useAsyncAction();
 
   const sources = useProjectSources(projectId);
   const quotes = useProjectQuotes(projectId);
   const chosenSourceId = sourceId || sources?.[0]?.id || '';
 
-  const add = async () => {
-    if (!text.trim() || !chosenSourceId) return;
-    try {
+  const add = () =>
+    run(async () => {
+      if (!text.trim() || !chosenSourceId) return;
       await createQuote({ projectId, sourceId: chosenSourceId, text, page, tag });
       setText('');
       setPage('');
       setTag('');
-      setError('');
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
+    });
 
   if (sources && sources.length === 0) {
     return (

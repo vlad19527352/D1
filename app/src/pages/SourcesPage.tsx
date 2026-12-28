@@ -4,7 +4,7 @@ import type { SourceKind } from '../db/types';
 import { createSource, deleteSourceCascade, importSources } from '../db/ops';
 import { Button, Field, SelectField } from '../components/ui';
 import { FilePicker } from '../components/FilePicker';
-import { errorMessage } from '../lib/format';
+import { useAsyncAction } from '../lib/hooks';
 import { SOURCE_KIND_LABEL } from '../lib/labels';
 import { readTextFile } from '../lib/importFile';
 import { extractAuthors, parseBibliography } from '../lib/bibliography';
@@ -33,19 +33,16 @@ const EMPTY_FORM = {
 
 export function SourcesPage({ projectId }: { projectId: string }) {
   const [form, setForm] = useState(EMPTY_FORM);
-  const [error, setError] = useState('');
   const [importInfo, setImportInfo] = useState('');
-  const [busy, setBusy] = useState(false);
+  // busy + error для импорта списка; run блокирует повторный запуск.
+  const { busy, error, setError, run } = useAsyncAction();
 
   const sources = useProjectSources(projectId);
   const citedIds = useCitedSourceIds(projectId);
 
-  const handleImportList = async (file: File) => {
-    if (busy) return;
-    setBusy(true);
-    setError('');
-    setImportInfo('');
-    try {
+  const handleImportList = (file: File) =>
+    run(async () => {
+      setImportInfo('');
       const { text, fileName } = await readTextFile(file);
       const entries = parseBibliography(text);
       if (entries.length === 0) {
@@ -73,29 +70,20 @@ export function SourcesPage({ projectId }: { projectId: string }) {
         })),
       );
       setImportInfo(`Загружено записей: ${count} (${fileName}).`);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   const updateField = <K extends keyof typeof EMPTY_FORM>(key: K, value: (typeof EMPTY_FORM)[K]) =>
     setForm((current) => ({ ...current, [key]: value }));
 
-  const add = async () => {
-    if (!form.title.trim() || !form.authors.trim()) {
-      setError('Нужны хотя бы авторы и название.');
-      return;
-    }
-    try {
+  const add = () =>
+    run(async () => {
+      if (!form.title.trim() || !form.authors.trim()) {
+        setError('Нужны хотя бы авторы и название.');
+        return;
+      }
       await createSource(projectId, form);
       setForm(EMPTY_FORM);
-      setError('');
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
+    });
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">

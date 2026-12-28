@@ -20,16 +20,11 @@ from __future__ import annotations
 
 import re
 import sys
-from pathlib import Path
 
 from docx import Document
 from docx.shared import Pt
 
-ROOT = Path(__file__).resolve().parent.parent
-CHAPTER_FILE = ROOT / "Глава1.docx"
-BIBLIO_FILE = ROOT / "Список использованных источников и литературы для 1 главы.docx"
-OUT_DIR = ROOT / "output"
-TMP_DIR = OUT_DIR / "_промежуточные"
+from _common import BIBLIO_FILE, CHAPTER_FILE, OUT_DIR, TMP_DIR, detect_section
 
 # Смещение локальной нумерации раздела к сквозной нумерации главы.
 # Введение: 1–35 -> 1–35 (offset 0)
@@ -47,25 +42,8 @@ SECTION_OFFSETS = {
     "conclusion": 103,
 }
 
-SECTION_PATTERNS = [
-    ("intro", re.compile(r"^Введение$")),
-    ("s1_1", re.compile(r"^1\.1\.\s")),
-    ("s1_2", re.compile(r"^1\.2\.\s")),
-    ("s1_3", re.compile(r"^1\.3\.\s")),
-    ("s1_4", re.compile(r"^1\.4\.\s")),
-    ("conclusion", re.compile(r"^ЗАКЛЮЧЕНИЕ$")),
-]
-
 CITATION_RE = re.compile(r"\[(\d+)(?:\s*([–-])\s*(\d+))?\]")
 URL_RE = re.compile(r"^https?://\S+$", re.IGNORECASE)
-
-
-def detect_section(text: str) -> str | None:
-    s = text.strip()
-    for sid, pattern in SECTION_PATTERNS:
-        if pattern.match(s):
-            return sid
-    return None
 
 
 def renumber_citation(match: re.Match, offset: int) -> str:

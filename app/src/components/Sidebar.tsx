@@ -3,7 +3,7 @@ import { useCheckCounts, useProjectCounts, useSections } from '../db/queries';
 import { needsRecheck } from '../lib/logic';
 import { exportProjectToFile, importProjectFromFile } from '../lib/backup';
 import { JSON_ACCEPT } from '../lib/importFile';
-import { errorMessage } from '../lib/format';
+import { useAsyncAction } from '../lib/hooks';
 import { useUi, type TabKey } from '../store/ui';
 import { Badge, Button } from './ui';
 import { FilePicker } from './FilePicker';
@@ -27,25 +27,19 @@ export function Sidebar({ projectId }: { projectId: string }) {
   const sections = useSections(projectId);
 
   const toRecheck = sections?.filter(needsRecheck).length ?? 0;
-  const [busy, setBusy] = useState(false);
+  // busy + error для резервного копирования; run не даёт запустить два действия сразу.
+  const { busy, error, run } = useAsyncAction();
   const [backupNote, setBackupNote] = useState('');
+  // Ошибка важнее заметки об успехе: показываем её первой.
+  const note = error || backupNote;
 
-  const handleExport = async () => {
-    if (busy) return;
-    setBusy(true);
-    setBackupNote('');
-    try {
+  const handleExport = () =>
+    run(async () => {
       await exportProjectToFile(projectId);
       setBackupNote('Файл сохранён');
-    } catch (e) {
-      setBackupNote(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
-  const handleImport = async (file: File) => {
-    if (busy) return;
+  const handleImport = (file: File) => {
     if (
       !window.confirm(
         'Загрузить резервную копию? Все текущие данные проекта (разделы, тексты, источники) будут заменены содержимым файла.',
@@ -53,16 +47,10 @@ export function Sidebar({ projectId }: { projectId: string }) {
     ) {
       return;
     }
-    setBusy(true);
-    setBackupNote('');
-    try {
+    void run(async () => {
       await importProjectFromFile(projectId, file);
       setBackupNote('Копия загружена');
-    } catch (e) {
-      setBackupNote(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   const numbers: Record<TabKey, number | undefined> = {
@@ -125,9 +113,7 @@ export function Sidebar({ projectId }: { projectId: string }) {
           disabled={busy}
           onPick={(file) => void handleImport(file)}
         />
-        {backupNote && (
-          <p className="text-[10px] leading-tight text-slate-500">{backupNote}</p>
-        )}
+        {note && <p className="text-[10px] leading-tight text-slate-500">{note}</p>}
       </div>
     </aside>
   );

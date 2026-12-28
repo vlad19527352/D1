@@ -23,7 +23,8 @@ import {
 import { needsRecheck } from '../lib/logic';
 import { Badge, Button, SELECT_CLASS } from '../components/ui';
 import { InlineEdit } from '../components/InlineEdit';
-import { errorMessage, formatDateTime } from '../lib/format';
+import { formatDateTime } from '../lib/format';
+import { useAsyncAction } from '../lib/hooks';
 import {
   CLAIM_KIND_LABEL,
   CLAIM_STATUS_LABEL,
@@ -44,8 +45,6 @@ const SEVERITY_FILTERS: { key: SeverityFilter; label: string }[] = [
 ];
 
 export function LogicPage({ projectId }: { projectId: string }) {
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
   const [severity, setSeverity] = useState<SeverityFilter>('all');
 
   const sections = useSections(projectId);
@@ -54,19 +53,8 @@ export function LogicPage({ projectId }: { projectId: string }) {
   const latest = useLatestLogicRun(projectId);
   const assistant = useAssistantSettings();
   const criticEnabled = assistant?.criticEnabled ?? false;
-
-  const runBusy = async (action: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await action();
-      setError('');
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  // Общая обёртка: флаг busy, текст ошибки и защита от повторного запуска.
+  const { busy, error, run: runBusy } = useAsyncAction();
 
   const sectionTitle = useMemo(() => {
     const map = new Map((sections ?? []).map((section) => [section.id, section.title || 'Без названия']));
@@ -293,26 +281,19 @@ function ClaimsRegistry({
   const [text, setText] = useState('');
   const [kind, setKind] = useState<ClaimKind>('thesis');
   const [sectionId, setSectionId] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run } = useAsyncAction();
 
-  const add = async () => {
-    if (!text.trim() || busy) return;
-    setBusy(true);
-    try {
+  // Добавление утверждения в реестр: форма очищается только при успехе.
+  const add = () =>
+    run(async () => {
+      if (!text.trim()) return;
       await createClaim(projectId, {
         text,
         kind,
         sectionId: sectionId || null,
       });
       setText('');
-      setError('');
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   return (
     <div className="rounded-lg border border-ink-800 bg-ink-900/40 p-4">

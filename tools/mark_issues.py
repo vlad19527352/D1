@@ -39,13 +39,8 @@ from docx.shared import RGBColor
 from docx.text.paragraph import Paragraph
 from docx.text.run import Run
 
-ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "data"
-# Промежуточные файлы с пометками не должны лежать рядом с итоговыми.
-OUT_DIR = ROOT / "output" / "_промежуточные"
+from _common import BIBLIO_FILE, CHAPTER_FILE, DATA_DIR, TMP_DIR, load_json
 
-CHAPTER_FILE = ROOT / "Глава1.docx"
-BIBLIO_FILE = ROOT / "Список использованных источников и литературы для 1 главы.docx"
 
 CITATION_RE = re.compile(r"\[(\d+)\]")
 
@@ -58,10 +53,6 @@ LEGEND = (
     "жёлтый фон — источник без ссылок в тексте; "
     "голубой фон — запись с конфликтным номером."
 )
-
-
-def load_json(name: str):
-    return json.loads((DATA / name).read_text(encoding="utf-8"))
 
 
 def build_bib_maps(biblio: dict):
@@ -414,7 +405,7 @@ def write_report(issues: dict) -> None:
     else:
         lines.append("- нет")
 
-    (DATA / "link_issues.md").write_text("\n".join(lines), encoding="utf-8")
+    (DATA_DIR / "link_issues.md").write_text("\n".join(lines), encoding="utf-8")
 
 
 def main() -> None:
@@ -426,13 +417,13 @@ def main() -> None:
 
     issues = diagnose(chapter, audit, biblio)
 
-    (DATA / "link_issues.json").write_text(
+    (DATA_DIR / "link_issues.json").write_text(
         json.dumps(issues, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     write_report(issues)
 
-    chapter_info = mark_chapter(issues, OUT_DIR / "Глава1_пометки.docx")
-    biblio_info = mark_bibliography(issues, OUT_DIR / "Список_литературы_пометки.docx")
+    chapter_info = mark_chapter(issues, TMP_DIR / "Глава1_пометки.docx")
+    biblio_info = mark_bibliography(issues, TMP_DIR / "Список_литературы_пометки.docx")
 
     s = issues["summary"]
     print("Ссылок в тексте:", s["links_total"])
@@ -447,10 +438,10 @@ def main() -> None:
     print("Помечено в списке записей: неиспользуемых", biblio_info["unused"],
           ", конфликтных", biblio_info["conflict"])
     print("Файлы:")
-    print(" ", DATA / "link_issues.json")
-    print(" ", DATA / "link_issues.md")
-    print(" ", OUT_DIR / chapter_info["file"])
-    print(" ", OUT_DIR / biblio_info["file"])
+    print(" ", DATA_DIR / "link_issues.json")
+    print(" ", DATA_DIR / "link_issues.md")
+    print(" ", TMP_DIR / chapter_info["file"])
+    print(" ", TMP_DIR / biblio_info["file"])
 
 
 if __name__ == "__main__":

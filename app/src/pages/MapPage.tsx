@@ -1,11 +1,10 @@
-import { useState } from 'react';
 import { useContracts, useSections } from '../db/queries';
 import type { Section, SectionContract, SupervisorStatus } from '../db/types';
 import { ensureContract, saveContract, setSupervisorStatus } from '../db/ops';
 import { needsRecheck, supervisorOutdated } from '../lib/logic';
 import { Badge, Button, EmptyState, SELECT_CLASS } from '../components/ui';
 import { InlineEdit } from '../components/InlineEdit';
-import { errorMessage } from '../lib/format';
+import { useAsyncAction } from '../lib/hooks';
 import { SUPERVISOR_STATUS_LABEL, SUPERVISOR_STATUS_TONE } from '../lib/labels';
 
 /**
@@ -13,24 +12,10 @@ import { SUPERVISOR_STATUS_LABEL, SUPERVISOR_STATUS_TONE } from '../lib/labels';
  * зависимости) — источник истины для проверки логической целостности.
  */
 export function MapPage({ projectId }: { projectId: string }) {
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-
   const sections = useSections(projectId);
   const contracts = useContracts(projectId);
-
-  const runBusy = async (action: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await action();
-      setError('');
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  // Общая обёртка: флаг busy, текст ошибки и защита от повторного запуска.
+  const { busy, error, run: runBusy } = useAsyncAction();
 
   if (!sections || !contracts) return <div className="p-6 text-sm text-slate-500">Загрузка…</div>;
 

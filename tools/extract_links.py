@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
+r"""
 Извлечение ссылок из DOCX с учётом полей HYPERLINK и закладок.
 
 В главе ссылки оформлены полями HYPERLINK \l "fnN" с отображаемым текстом [n].
@@ -17,57 +17,28 @@ from __future__ import annotations
 import json
 import re
 import sys
-import zipfile
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-CHAPTER_FILE = ROOT / "Глава1.docx"
-BIBLIO_FILE = ROOT / "Список использованных источников и литературы для 1 главы.docx"
-OUT_DIR = ROOT / "data"
-
-SECTION_PATTERNS = [
-    ("intro", re.compile(r"^Введение$")),
-    ("s1_1", re.compile(r"^1\.1\.\s")),
-    ("s1_2", re.compile(r"^1\.2\.\s")),
-    ("s1_3", re.compile(r"^1\.3\.\s")),
-    ("s1_4", re.compile(r"^1\.4\.\s")),
-    ("conclusion", re.compile(r"^ЗАКЛЮЧЕНИЕ$")),
-]
-
-CATEGORY_HINTS = (
-    "Нормативные правовые акты Российской Федерации",
-    "Монографии и учебные пособия",
-    "Диссертационные исследования",
-    "Научные статьи и журнальные публикации",
-    "Статистические источники и справочные материалы",
-    "Интернет-источники и электронные ресурсы",
+from _common import (
+    BIBLIO_FILE,
+    CATEGORY_HINTS_LINKS,
+    CHAPTER_FILE,
+    DATA_DIR,
+    detect_section,
+    is_category_heading,
+    iter_paragraph_blocks,
+    read_docx_xml,
+    unescape_xml,
 )
 
-
-def read_xml(docx_path: Path) -> str:
-    with zipfile.ZipFile(docx_path) as z:
-        return z.read("word/document.xml").decode("utf-8")
-
-
-def unescape(text: str) -> str:
-    return (
-        text.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", '"')
-        .replace("&apos;", "'")
-    )
 
 
 def extract_paragraphs_with_fields(xml: str) -> list[dict]:
     """Возвращает параграфы с текстом и найденными полями HYPERLINK."""
     paragraphs: list[dict] = []
-    for m in re.finditer(r"<w:p[ >].*?</w:p>", xml, re.S):
-        block = m.group(0)
-
+    for block in iter_paragraph_blocks(xml):
         # Отображаемый текст параграфа: все w:t подряд
         texts = re.findall(r"<w:t[^>]*>(.*?)</w:t>", block, re.S)
-        text = unescape("".join(texts))
+        text = unescape_xml("".join(texts))
 
         fields: list[dict] = []
         # Поля HYPERLINK \l "fnN" (внутренние ссылки на закладки)
@@ -80,7 +51,7 @@ def extract_paragraphs_with_fields(xml: str) -> list[dict]:
         ):
             target = fm.group(1)
             inner = fm.group(2)
-            shown = unescape("".join(re.findall(r"<w:t[^>]*>(.*?)</w:t>", inner, re.S)))
+            shown = unescape_xml("".join(re.findall(r"<w:t[^>]*>(.*?)</w:t>", inner, re.S)))
             fields.append({"target": target, "shown": shown})
 
         # Поля HYPERLINK "URL" (внешние ссылки)
@@ -93,7 +64,7 @@ def extract_paragraphs_with_fields(xml: str) -> list[dict]:
         ):
             url = fm.group(1)
             inner = fm.group(2)
-            shown = unescape("".join(re.findall(r"<w:t[^>]*>(.*?)</w:t>", inner, re.S)))
+            shown = unescape_xml("".join(re.findall(r"<w:t[^>]*>(.*?)</w:t>", inner, re.S)))
             fields.append({"target": url, "shown": shown, "external": True})
 
         paragraphs.append({"index": len(paragraphs), "text": text, "fields": fields})
@@ -110,20 +81,12 @@ def extract_bookmarks(xml: str) -> dict[str, str]:
         re.S,
     )
     for m in pattern.finditer(xml):
-        result[m.group(1)] = unescape(m.group(2))
+        result[m.group(1)] = unescape_xml(m.group(2))
     return result
 
 
-def detect_section(text: str) -> str | None:
-    s = text.strip()
-    for sid, pattern in SECTION_PATTERNS:
-        if pattern.match(s):
-            return sid
-    return None
-
-
 def build_chapter() -> dict:
-    xml = read_xml(CHAPTER_FILE)
+    xml = read_docx_xml(CHAPTER_FILE)
     paragraphs = extract_paragraphs_with_fields(xml)
     bookmarks = extract_bookmarks(xml)
 
@@ -157,7 +120,7 @@ def build_chapter() -> dict:
 
 
 def build_bibliography() -> dict:
-    xml = read_xml(BIBLIO_FILE)
+    xml = read_docx_xml(BIBLIO_FILE)
     paragraphs = extract_paragraphs_with_fields(xml)
     bookmarks = extract_bookmarks(xml)
 
@@ -169,7 +132,7 @@ def build_bibliography() -> dict:
         text = p["text"].strip()
         if not text:
             continue
-        if text in CATEGORY_HINTS:
+        if is_category_heading(text, CATEGORY_HINTS_LINKS):
             category = text
             continue
         if re.match(r"^https?://", text):
@@ -214,11 +177,11 @@ def main() -> None:
     chapter = build_chapter()
     bibliography = build_bibliography()
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    (OUT_DIR / "chapter1_links.json").write_text(
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    (DATA_DIR / "chapter1_links.json").write_text(
         json.dumps(chapter, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    (OUT_DIR / "bibliography1_links.json").write_text(
+    (DATA_DIR / "bibliography1_links.json").write_text(
         json.dumps(bibliography, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
