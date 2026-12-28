@@ -187,9 +187,9 @@ export function SourcesPage({ projectId }: { projectId: string }) {
         <table className="w-full table-fixed text-left text-xs">
           <thead className="sticky top-0 z-10 bg-ink-900 text-[10px] uppercase tracking-wide text-slate-500">
             <tr>
-              <th className="w-24 px-2 py-1.5 text-right">Авторы, год</th>
-              <th className="px-2 py-1.5">Название</th>
-              <th className="w-36 px-2 py-1.5">Издание</th>
+              <th className="w-[110px] px-2 py-1.5 text-right">Авторы, год</th>
+              <th className="w-[44%] px-2 py-1.5">Название</th>
+              <th className="w-[30%] px-2 py-1.5">Издание</th>
               <th className="w-12 px-1 py-1.5">Тип</th>
               <th className="w-7 px-2 py-1.5" />
             </tr>
