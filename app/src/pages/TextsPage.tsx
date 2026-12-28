@@ -105,7 +105,8 @@ export function TextsPage({ projectId }: { projectId: string }) {
       const result = await splitSectionByHeadings(section.id);
       setSplitNote(
         `Глава разбита по заголовкам: создано подразделов ${result.created.length} ` +
-          `(блоков ${result.total}). Структура видна в списке «Разделы» слева.`,
+          `(блоков ${result.total}). Структура — в левой колонке «Структура разделов» ` +
+          `(отступы показывают уровни: глава → подраздел → подпункт).`,
       );
     });
 
@@ -263,9 +264,12 @@ function SectionList({
   const nodes = flattenStructure(buildStructureTree(sections));
 
   return (
-    <div className="flex w-44 shrink-0 flex-col">
+    <div className="flex w-72 shrink-0 flex-col">
       <div className="mb-2 flex items-center justify-between">
-        <p className="text-xs uppercase tracking-wide text-slate-500">Разделы</p>
+        <p className="text-xs uppercase tracking-wide text-slate-500">
+          Структура разделов
+          <span className="ml-1 normal-case text-slate-600">({nodes.length})</span>
+        </p>
         <Button onClick={onAdd} disabled={busy} aria-label="Добавить раздел">
           +
         </Button>
@@ -276,13 +280,13 @@ function SectionList({
           return (
             <div
               key={section.id}
-              className={`group flex items-center rounded-md transition-colors ${
+              className={`group flex items-start rounded-md transition-colors ${
                 active ? 'bg-ink-800' : 'hover:bg-ink-800/50'
               }`}
             >
               <button
                 onClick={() => onSelect(section.id)}
-                className={`min-w-0 flex-1 truncate py-2 pr-2 text-left text-sm ${
+                className={`min-w-0 flex-1 break-words py-1.5 pr-2 text-left text-sm leading-5 ${
                   depth === 0 ? 'font-medium' : ''
                 } ${active ? 'text-slate-100' : 'text-slate-400'}`}
                 style={{ paddingLeft: 12 + depth * 14 }}
