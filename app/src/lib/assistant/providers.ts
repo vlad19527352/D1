@@ -17,10 +17,14 @@ export interface ProviderDef {
   keyPlaceholder: string;
   /** Нужно ли обязательно указывать свой адрес API (для прокси). */
   requiresBaseUrl: boolean;
+  /** Нужен ли API-ключ: у локальной Ollama его нет, поле можно оставить пустым. */
+  requiresKey: boolean;
   /** Учитывает ли API параметр temperature (прокси Perplexity Agent API — нет). */
   usesTemperature: boolean;
   /** Подсказка под полем «Модель», если она отличается от общей. */
   modelHint?: string;
+  /** Подсказка под полем «Базовый адрес API», если она отличается от общей. */
+  baseUrlHint?: string;
   stream: LlmStream;
   test: (request: ProviderTestRequest) => Promise<{ model: string; ms: number }>;
 }
@@ -43,6 +47,7 @@ export const PROVIDERS: Record<AssistantProvider, ProviderDef> = {
     models: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'],
     keyPlaceholder: 'sk-…',
     requiresBaseUrl: false,
+    requiresKey: true,
     usesTemperature: true,
     stream: streamOpenAI,
     test: testOpenAI,
@@ -61,6 +66,7 @@ export const PROVIDERS: Record<AssistantProvider, ProviderDef> = {
     ],
     keyPlaceholder: 'sk-or-…',
     requiresBaseUrl: false,
+    requiresKey: true,
     usesTemperature: true,
     stream: streamOpenAI,
     test: testOpenAI,
@@ -74,20 +80,40 @@ export const PROVIDERS: Record<AssistantProvider, ProviderDef> = {
     models: ['claude-3-5-haiku-latest', 'claude-3-5-sonnet-latest', 'claude-sonnet-4-20250514'],
     keyPlaceholder: 'sk-ant-…',
     requiresBaseUrl: false,
+    requiresKey: true,
     usesTemperature: true,
     stream: streamAnthropic,
     test: testAnthropic,
+  },
+  ollama: {
+    id: 'ollama',
+    label: 'Ollama (локально)',
+    description:
+      'Локальная модель на своём компьютере: Ollama поднимает OpenAI-совместимый адрес http://localhost:11434/v1, ключ не нужен.',
+    defaultBaseUrl: 'http://localhost:11434/v1',
+    defaultModel: 'qwen3:8b',
+    models: ['qwen3:8b', 'qwen3:0.6b', 'llama3.1:8b', 'mistral:7b'],
+    keyPlaceholder: 'не нужен — оставьте пустым',
+    requiresBaseUrl: false,
+    requiresKey: false,
+    usesTemperature: true,
+    modelHint:
+      'Имя модели из «ollama list» целиком, с тегом: qwen3:8b, llama3.1:8b и т. п.',
+    baseUrlHint: 'По умолчанию http://localhost:11434/v1 — менять только при другом порте',
+    stream: streamOpenAI,
+    test: testOpenAI,
   },
   custom: {
     id: 'custom',
     label: 'Свой прокси',
     description:
-      'OpenAI-совместимый адрес: прокси (уровни fast/low/medium/high/xhigh/ultra), локальная модель (LM Studio, Ollama) или корпоративный шлюз.',
+      'OpenAI-совместимый адрес: прокси (уровни fast/low/medium/high/xhigh/ultra), локальная модель (LM Studio) или корпоративный шлюз.',
     defaultBaseUrl: 'http://localhost:1234/v1',
     defaultModel: 'low',
     models: ['low', 'medium', 'high', 'fast', 'xhigh', 'ultra', 'gpt-4o-mini', 'local-model'],
     keyPlaceholder: 'ключ или пусто для локальной модели',
     requiresBaseUrl: true,
+    requiresKey: true,
     usesTemperature: false,
     modelHint:
       'Для прокси — уровень (low/medium/high) или id модели; для локальной модели — её имя',
@@ -100,6 +126,7 @@ export const PROVIDER_LIST: ProviderDef[] = [
   PROVIDERS.openai,
   PROVIDERS.openrouter,
   PROVIDERS.anthropic,
+  PROVIDERS.ollama,
   PROVIDERS.custom,
 ];
 

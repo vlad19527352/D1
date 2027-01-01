@@ -323,7 +323,9 @@ export function AssistantPage({ projectId }: { projectId: string }) {
               className="w-full rounded-md border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-slate-100 outline-none focus:border-accent/60"
             />
             <span className="mt-1 block text-xs text-slate-500">
-              Для локальной модели (Ollama, LM Studio) ключ можно оставить пустым
+              {def.requiresKey
+                ? 'Хранится только в этом браузере; для локальной модели можно оставить пустым'
+                : 'Ollama ключ не проверяет — оставьте поле пустым'}
             </span>
           </label>
 
@@ -338,9 +340,10 @@ export function AssistantPage({ projectId }: { projectId: string }) {
               className="w-full rounded-md border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-slate-100 outline-none focus:border-accent/60"
             />
             <span className="mt-1 block text-xs text-slate-500">
-              {def.requiresBaseUrl
-                ? 'Обязателен для своего прокси или локальной модели'
-                : 'Меняйте только при работе через прокси'}
+              {def.baseUrlHint ??
+                (def.requiresBaseUrl
+                  ? 'Обязателен для своего прокси или локальной модели'
+                  : 'Меняйте только при работе через прокси')}
             </span>
           </label>
 

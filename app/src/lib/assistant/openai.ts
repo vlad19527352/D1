@@ -33,7 +33,8 @@ export const streamOpenAI: LlmStream = async function* (
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${request.apiKey}`,
+      // Локальная Ollama ключ не проверяет — пустой заголовок не отправляем.
+      ...(request.apiKey.trim() ? { Authorization: `Bearer ${request.apiKey}` } : {}),
     },
     body: JSON.stringify({
       model: request.model,
@@ -112,7 +113,7 @@ export async function testOpenAI(
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${request.apiKey}`,
+      ...(request.apiKey.trim() ? { Authorization: `Bearer ${request.apiKey}` } : {}),
     },
     body: JSON.stringify({
       model: request.model,

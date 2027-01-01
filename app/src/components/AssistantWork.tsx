@@ -91,7 +91,9 @@ export function AssistantWork({ projectId }: { projectId: string }) {
 
   const sectionId = activeSectionId ?? sections?.[0]?.id ?? null;
   const provider = settings ? providerDef(settings.provider) : null;
-  const hasKey = (settings?.apiKey ?? '').trim().length > 0;
+  // Локальной Ollama ключ не нужен: пустое поле не должно блокировать отправку.
+  const hasKey =
+    !(provider?.requiresKey ?? true) || (settings?.apiKey ?? '').trim().length > 0;
   const needsInput = NEEDS_INPUT[action];
   const canSend =
     !streaming && hasKey && !!sectionId && !!provider && (!needsInput || input.trim().length > 0);
