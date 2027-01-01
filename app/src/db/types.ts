@@ -205,7 +205,13 @@ export interface CheckRun {
 // Ассистент (LLM)
 // ---------------------------------------------------------------------------
 
-export type AssistantProvider = 'openai' | 'openrouter' | 'anthropic' | 'ollama' | 'custom';
+export type AssistantProvider =
+  | 'openai'
+  | 'openrouter'
+  | 'anthropic'
+  | 'perplexity'
+  | 'ollama'
+  | 'custom';
 
 /** Настройки подключения модели. Ключ хранится только в этом браузере (IndexedDB). */
 export interface AssistantSettings {
