@@ -86,27 +86,30 @@ export default function App() {
             {tab === 'checks' && <CheckPage projectId={projectId} />}
             {tab === 'assistant' && <AssistantPage projectId={projectId} />}
           </div>
-          {/* На странице «Ассистент» панель не нужна: работа и настройки уже там. */}
+          {/* На странице «Ассистент» панель и кнопка-сворачиватель не нужны:
+              работа и настройки уже там, страница занимает всю ширину. */}
           {assistantOpen && tab !== 'assistant' && <AssistantPanel projectId={projectId} />}
-          <button
-            type="button"
-            onClick={toggleAssistant}
-            aria-label={assistantOpen ? 'Скрыть панель ассистента' : 'Открыть панель ассистента'}
-            aria-expanded={assistantOpen}
-            title={assistantOpen ? 'Скрыть панель ассистента' : 'Открыть панель ассистента'}
-            className={`relative flex w-7 shrink-0 items-center justify-center border-l border-ink-800 transition-colors ${
-              assistantOpen
-                ? 'bg-ink-900 text-slate-100 hover:bg-ink-800'
-                : 'bg-ink-900/50 text-slate-500 hover:bg-ink-900 hover:text-slate-200'
-            }`}
-          >
-            {assistantOpen && (
-              <span className="absolute left-0 top-0 h-full w-0.5 bg-accent" aria-hidden />
-            )}
-            <span className="rotate-180 text-[11px] font-semibold uppercase tracking-widest [writing-mode:vertical-rl]">
-              Ассистент
-            </span>
-          </button>
+          {tab !== 'assistant' && (
+            <button
+              type="button"
+              onClick={toggleAssistant}
+              aria-label={assistantOpen ? 'Скрыть панель ассистента' : 'Открыть панель ассистента'}
+              aria-expanded={assistantOpen}
+              title={assistantOpen ? 'Скрыть панель ассистента' : 'Открыть панель ассистента'}
+              className={`relative flex w-7 shrink-0 items-center justify-center border-l border-ink-800 transition-colors ${
+                assistantOpen
+                  ? 'bg-ink-900 text-slate-100 hover:bg-ink-800'
+                  : 'bg-ink-900/50 text-slate-500 hover:bg-ink-900 hover:text-slate-200'
+              }`}
+            >
+              {assistantOpen && (
+                <span className="absolute left-0 top-0 h-full w-0.5 bg-accent" aria-hidden />
+              )}
+              <span className="rotate-180 text-[11px] font-semibold uppercase tracking-widest [writing-mode:vertical-rl]">
+                Ассистент
+              </span>
+            </button>
+          )}
         </main>
       </div>
     </div>
