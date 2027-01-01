@@ -17,6 +17,10 @@ export interface ProviderDef {
   keyPlaceholder: string;
   /** Нужно ли обязательно указывать свой адрес API (для прокси). */
   requiresBaseUrl: boolean;
+  /** Учитывает ли API параметр temperature (прокси Perplexity Agent API — нет). */
+  usesTemperature: boolean;
+  /** Подсказка под полем «Модель», если она отличается от общей. */
+  modelHint?: string;
   stream: LlmStream;
   test: (request: ProviderTestRequest) => Promise<{ model: string; ms: number }>;
 }
@@ -39,6 +43,7 @@ export const PROVIDERS: Record<AssistantProvider, ProviderDef> = {
     models: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'],
     keyPlaceholder: 'sk-…',
     requiresBaseUrl: false,
+    usesTemperature: true,
     stream: streamOpenAI,
     test: testOpenAI,
   },
@@ -56,6 +61,7 @@ export const PROVIDERS: Record<AssistantProvider, ProviderDef> = {
     ],
     keyPlaceholder: 'sk-or-…',
     requiresBaseUrl: false,
+    usesTemperature: true,
     stream: streamOpenAI,
     test: testOpenAI,
   },
@@ -68,6 +74,7 @@ export const PROVIDERS: Record<AssistantProvider, ProviderDef> = {
     models: ['claude-3-5-haiku-latest', 'claude-3-5-sonnet-latest', 'claude-sonnet-4-20250514'],
     keyPlaceholder: 'sk-ant-…',
     requiresBaseUrl: false,
+    usesTemperature: true,
     stream: streamAnthropic,
     test: testAnthropic,
   },
@@ -75,12 +82,15 @@ export const PROVIDERS: Record<AssistantProvider, ProviderDef> = {
     id: 'custom',
     label: 'Свой прокси',
     description:
-      'OpenAI-совместимый адрес: прокси, локальная модель (LM Studio, Ollama) или корпоративный шлюз.',
+      'OpenAI-совместимый адрес: прокси (уровни fast/low/medium/high/xhigh/ultra), локальная модель (LM Studio, Ollama) или корпоративный шлюз.',
     defaultBaseUrl: 'http://localhost:1234/v1',
-    defaultModel: 'gpt-4o-mini',
-    models: ['gpt-4o-mini', 'local-model'],
+    defaultModel: 'low',
+    models: ['low', 'medium', 'high', 'fast', 'xhigh', 'ultra', 'gpt-4o-mini', 'local-model'],
     keyPlaceholder: 'ключ или пусто для локальной модели',
     requiresBaseUrl: true,
+    usesTemperature: false,
+    modelHint:
+      'Для прокси — уровень (low/medium/high) или id модели; для локальной модели — её имя',
     stream: streamOpenAI,
     test: testOpenAI,
   },

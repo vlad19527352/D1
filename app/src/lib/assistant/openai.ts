@@ -117,7 +117,8 @@ export async function testOpenAI(
     body: JSON.stringify({
       model: request.model,
       messages: [{ role: 'user', content: 'Ответь одним словом: работает' }],
-      max_tokens: 8,
+      // 32, а не 8: прокси на effort-моделях может ответить «incomplete» на коротком лимите
+      max_tokens: 32,
       temperature: 0,
     }),
   });

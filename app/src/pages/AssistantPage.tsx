@@ -306,7 +306,7 @@ export function AssistantPage({ projectId }: { projectId: string }) {
               ))}
             </datalist>
             <span className="mt-1 block text-xs text-slate-500">
-              Можно ввести своё название модели
+              {def.modelHint ?? 'Можно ввести своё название модели'}
             </span>
           </label>
 
@@ -355,8 +355,14 @@ export function AssistantPage({ projectId }: { projectId: string }) {
               step={0.1}
               value={temperature}
               onChange={(e) => setTemperature(e.target.value)}
-              className="w-full rounded-md border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-slate-100 outline-none focus:border-accent/60"
+              disabled={!def.usesTemperature}
+              className="w-full rounded-md border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-slate-100 outline-none focus:border-accent/60 disabled:opacity-50"
             />
+            {!def.usesTemperature && (
+              <span className="mt-1 block text-xs text-slate-500">
+                Прокси (Agent API) не принимает temperature — параметр не используется
+              </span>
+            )}
           </label>
 
           <label className="block">
