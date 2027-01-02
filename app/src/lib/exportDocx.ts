@@ -105,18 +105,60 @@ function buildZip(files: { name: string; data: Uint8Array }[]): Uint8Array {
   return out;
 }
 
-function paragraphXml(text: string, options: { bold?: boolean; center?: boolean } = {}): string {
-  const props: string[] = [];
-  if (options.center) props.push('<w:jc w:val="center"/>');
-  else props.push('<w:jc w:val="both"/>');
-  props.push('<w:spacing w:line="360" w:lineRule="auto" w:after="120"/>');
-  props.push('<w:ind w:firstLine="709"/>');
+/** Формат экспорта .docx: берётся из параметров работы (если переданы). */
+export interface DocxOptions {
+  paper?: 'A4' | 'A5';
+  fontFamily?: string;
+  fontSize?: number;
+  lineSpacing?: number;
+  marginLeft?: number;
+  marginRight?: number;
+  marginTop?: number;
+  marginBottom?: number;
+  align?: 'both' | 'left';
+  firstLineIndent?: number;
+  pageNumbers?: boolean;
+}
 
+/** Размеры листа в twips (портрет). */
+const PAPER_SIZES: Record<'A4' | 'A5', { w: number; h: number }> = {
+  A4: { w: 11906, h: 16838 },
+  A5: { w: 8391, h: 11906 },
+};
+
+/** Миллиметры → twips (1/20 пункта). */
+function mmToTwips(mm: number): number {
+  return Math.round((mm / 25.4) * 1440);
+}
+
+/** Сантиметры → twips. */
+function cmToTwips(cm: number): number {
+  return Math.round((cm / 2.54) * 1440);
+}
+
+function paragraphXml(
+  text: string,
+  format: Required<DocxOptions>,
+  options: { bold?: boolean; center?: boolean; noIndent?: boolean } = {},
+): string {
+  // Порядок дочерних элементов w:pPr по схеме OOXML: spacing → ind → jc.
+  const props: string[] = [];
+  const line = Math.round(240 * Math.max(1, format.lineSpacing));
+  props.push(`<w:spacing w:line="${line}" w:lineRule="auto" w:after="120"/>`);
+  if (!options.center && !options.noIndent && format.firstLineIndent > 0) {
+    props.push(`<w:ind w:firstLine="${cmToTwips(format.firstLineIndent)}"/>`);
+  }
+  if (options.center) props.push('<w:jc w:val="center"/>');
+  else props.push(`<w:jc w:val="${format.align === 'left' ? 'left' : 'both'}"/>`);
+
+  // Порядок дочерних элементов w:rPr по схеме OOXML: rFonts → b → sz → szCs.
+  const half = Math.round(format.fontSize * 2);
+  const font = escapeXml(format.fontFamily);
   const runProps = [
-    '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>',
-    `<w:sz w:val="${options.bold ? 30 : 28}"/>`,
-    `<w:szCs w:val="${options.bold ? 30 : 28}"/>`,
+    `<w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:cs="${font}"/>`,
     options.bold ? '<w:b/>' : '',
+    `<w:sz w:val="${half}"/>`,
+    `<w:szCs w:val="${half}"/>`,
   ].join('');
 
   return (
@@ -125,40 +167,116 @@ function paragraphXml(text: string, options: { bold?: boolean; center?: boolean 
   );
 }
 
-function buildDocumentXml(title: string, text: string): string {
-  const blocks: string[] = [];
-  if (title.trim()) {
-    blocks.push(paragraphXml(title.trim(), { bold: true, center: true }));
+function buildDocumentXml(
+  blocks: DocxBlock[],
+  format: Required<DocxOptions>,
+): string {
+  const paragraphs: string[] = [];
+  for (const block of blocks) {
+    const text = block.text.trim();
+    if (!text) continue;
+    if (block.style === 'title') {
+      paragraphs.push(paragraphXml(text, format, { bold: true, center: true }));
+    } else if (block.style === 'heading') {
+      paragraphs.push(paragraphXml(text, format, { bold: true, center: true, noIndent: true }));
+    } else {
+      for (const line of text.replace(/\r\n/g, '\n').split(/\n{2,}/)) {
+        const part = line.trim();
+        if (part) paragraphs.push(paragraphXml(part, format));
+      }
+    }
   }
-  const paragraphs = text
-    .replace(/\r\n/g, '\n')
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter((p) => p.length > 0);
-  for (const paragraph of paragraphs) {
-    blocks.push(paragraphXml(paragraph));
-  }
+
+  const footerRef = format.pageNumbers
+    ? '<w:footerReference w:type="default" r:id="rIdFooter1"/>'
+    : '';
+  const relsNs = format.pageNumbers
+    ? ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+    : '';
 
   return (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+    `<w:document${relsNs} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
     '<w:body>' +
-    blocks.join('') +
-    '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>' +
-    '<w:pgMar w:top="1134" w:right="850" w:bottom="1134" w:left="1701" w:header="708" w:footer="708" w:gutter="0"/>' +
+    paragraphs.join('') +
+    '<w:sectPr>' +
+    footerRef +
+    `<w:pgSz w:w="${PAPER_SIZES[format.paper].w}" w:h="${PAPER_SIZES[format.paper].h}"/>` +
+    `<w:pgMar w:top="${mmToTwips(format.marginTop)}" w:right="${mmToTwips(format.marginRight)}" ` +
+    `w:bottom="${mmToTwips(format.marginBottom)}" w:left="${mmToTwips(format.marginLeft)}" ` +
+    'w:header="708" w:footer="708" w:gutter="0"/>' +
     '</w:sectPr>' +
     '</w:body></w:document>'
   );
 }
 
-/** Собирает .docx и запускает скачивание в браузере. */
-export function exportDocx(fileName: string, title: string, text: string): void {
+/** Нижний колонтитул с номером страницы (поле PAGE). */
+function buildFooterXml(format: Required<DocxOptions>): string {
+  const half = Math.round(format.fontSize * 2);
+  const font = escapeXml(format.fontFamily);
+  return (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+    '<w:p><w:pPr><w:jc w:val="center"/></w:pPr>' +
+    '<w:r><w:rPr>' +
+    `<w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:cs="${font}"/>` +
+    `<w:sz w:val="${half}"/><w:szCs w:val="${half}"/>` +
+    '</w:rPr><w:fldChar w:fldCharType="begin"/></w:r>' +
+    '<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>' +
+    '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' +
+    '<w:r><w:t>1</w:t></w:r>' +
+    '<w:r><w:fldChar w:fldCharType="end"/></w:r>' +
+    '</w:p></w:ftr>'
+  );
+}
+
+const DEFAULT_DOCX_OPTIONS: Required<DocxOptions> = {
+  paper: 'A4',
+  fontFamily: 'Times New Roman',
+  fontSize: 14,
+  lineSpacing: 1.5,
+  marginLeft: 30,
+  marginRight: 15,
+  marginTop: 20,
+  marginBottom: 20,
+  align: 'both',
+  firstLineIndent: 1.25,
+  pageNumbers: false,
+};
+
+function resolveDocxOptions(options?: DocxOptions): Required<DocxOptions> {
+  const merged = { ...DEFAULT_DOCX_OPTIONS, ...(options ?? {}) };
+  return {
+    ...merged,
+    fontFamily: merged.fontFamily.trim() || DEFAULT_DOCX_OPTIONS.fontFamily,
+    fontSize: Math.min(36, Math.max(8, merged.fontSize)),
+    lineSpacing: Math.min(3, Math.max(1, merged.lineSpacing)),
+    paper: merged.paper === 'A5' ? 'A5' : 'A4',
+  };
+}
+
+/** Блок документа: заголовок, подзаголовок раздела или обычный текст. */
+export interface DocxBlock {
+  text: string;
+  style?: 'title' | 'heading' | 'paragraph';
+}
+
+/** Собирает .docx из набора блоков и запускает скачивание в браузере. */
+export function exportDocxBlocks(
+  fileName: string,
+  blocks: DocxBlock[],
+  options?: DocxOptions,
+): void {
+  const format = resolveDocxOptions(options);
   const contentTypes =
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
     '<Default Extension="xml" ContentType="application/xml"/>' +
     '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+    (format.pageNumbers
+      ? '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>'
+      : '') +
     '</Types>';
 
   const rels =
@@ -167,11 +285,32 @@ export function exportDocx(fileName: string, title: string, text: string): void 
     '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
     '</Relationships>';
 
-  const zip = buildZip([
+  const files = [
     { name: '[Content_Types].xml', data: encoder.encode(contentTypes) },
     { name: '_rels/.rels', data: encoder.encode(rels) },
-    { name: 'word/document.xml', data: encoder.encode(buildDocumentXml(title, text)) },
-  ]);
+    {
+      name: 'word/document.xml',
+      data: encoder.encode(buildDocumentXml(blocks, format)),
+    },
+  ];
+
+  if (format.pageNumbers) {
+    files.push({
+      name: 'word/_rels/document.xml.rels',
+      data: encoder.encode(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+          '<Relationship Id="rIdFooter1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>' +
+          '</Relationships>',
+      ),
+    });
+    files.push({
+      name: 'word/footer1.xml',
+      data: encoder.encode(buildFooterXml(format)),
+    });
+  }
+
+  const zip = buildZip(files);
 
   const blob = new Blob([zip.buffer as ArrayBuffer], {
     type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -183,7 +322,21 @@ export function exportDocx(fileName: string, title: string, text: string): void 
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  // Отзываем ссылку не сразу: часть браузеров обрывает скачивание при мгновенном отзыве.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+/** Собирает .docx из заголовка и одного текста (простой случай — один раздел). */
+export function exportDocx(
+  fileName: string,
+  title: string,
+  text: string,
+  options?: DocxOptions,
+): void {
+  const blocks: DocxBlock[] = [];
+  if (title.trim()) blocks.push({ text: title, style: 'title' });
+  if (text.trim()) blocks.push({ text, style: 'paragraph' });
+  exportDocxBlocks(fileName, blocks, options);
 }
 
 /** Безопасное имя файла из названия раздела и номера версии. */

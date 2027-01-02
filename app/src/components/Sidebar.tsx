@@ -9,6 +9,7 @@ import { Badge, Button } from './ui';
 import { FilePicker } from './FilePicker';
 
 const TABS: { key: TabKey; label: string; hint: string }[] = [
+  { key: 'work', label: 'Работа', hint: 'Вид работы, формат, объём, нумерация, структура' },
   { key: 'texts', label: 'Тексты', hint: 'Разделы, варианты, diff' },
   { key: 'sources', label: 'Литература', hint: 'Источники, DOI, BibTeX' },
   { key: 'search', label: 'Поиск', hint: 'OpenAlex, Crossref' },
@@ -55,6 +56,7 @@ export function Sidebar({ projectId }: { projectId: string }) {
 
   const numbers: Record<TabKey, number | undefined> = {
     texts: counts?.sections,
+    work: undefined,
     sources: counts?.sources,
     search: undefined,
     quotes: counts?.quotes,

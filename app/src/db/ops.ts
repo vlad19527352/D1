@@ -1,4 +1,4 @@
-import { db } from './db';
+import { db, newId } from './db';
 import {
   makeAssistantRun,
   makeAssistantSettings,
@@ -35,10 +35,20 @@ import type {
   Project,
   Section,
   SectionContract,
+  SectionPlan,
+  SectionPlanItem,
   Source,
   SupervisorStatus,
   TextVariant,
+  WorkSettings,
+  WorkStructureChapter,
 } from './types';
+import {
+  effectiveWordsPerPage,
+  makeWorkSettings,
+  workChapterTitle,
+  workParagraphTitle,
+} from '../lib/workSettings';
 
 export interface NewSectionInit {
   title?: string;
@@ -269,14 +279,11 @@ export async function splitSectionByHeadings(sectionId: string): Promise<SplitRe
 export async function deleteSectionCascade(sectionId: string): Promise<void> {
   await db.transaction(
     'rw',
-    db.sections,
-    db.variants,
-    db.quotes,
-    db.claims,
-    db.contracts,
+    [db.sections, db.variants, db.quotes, db.claims, db.contracts, db.sectionPlans],
     async () => {
       await db.variants.where('sectionId').equals(sectionId).delete();
       await db.contracts.where('sectionId').equals(sectionId).delete();
+      await db.sectionPlans.where('sectionId').equals(sectionId).delete();
       // Утверждения удалённого раздела остаются в реестре, но теряют привязку.
       const allClaims = await db.claims.toArray();
       await db.claims.bulkPut(
@@ -557,18 +564,30 @@ export async function runLogicCheck(
   projectId: string,
   trigger: LogicRunTrigger = 'manual',
 ): Promise<LogicRun> {
-  const [project, sections, variants, contracts, claims, quotes] = await Promise.all([
-    db.projects.get(projectId),
-    db.sections.where('projectId').equals(projectId).sortBy('order'),
-    db.variants.where('projectId').equals(projectId).toArray(),
-    db.contracts.where('projectId').equals(projectId).toArray(),
-    db.claims.where('projectId').equals(projectId).toArray(),
-    db.quotes.where('projectId').equals(projectId).toArray(),
-  ]);
+  const [project, sections, variants, contracts, claims, quotes, plans, work] =
+    await Promise.all([
+      db.projects.get(projectId),
+      db.sections.where('projectId').equals(projectId).sortBy('order'),
+      db.variants.where('projectId').equals(projectId).toArray(),
+      db.contracts.where('projectId').equals(projectId).toArray(),
+      db.claims.where('projectId').equals(projectId).toArray(),
+      db.quotes.where('projectId').equals(projectId).toArray(),
+      db.sectionPlans.where('projectId').equals(projectId).toArray(),
+      db.workSettings.where('projectId').equals(projectId).first(),
+    ]);
 
   if (!project) throw new Error('Проект не найден.');
 
-  const findings = evaluateLogic({ project, sections, variants, contracts, claims, quotes });
+  const findings = evaluateLogic({
+    project,
+    sections,
+    variants,
+    contracts,
+    claims,
+    quotes,
+    plans,
+    tolerancePct: work?.tolerancePct,
+  });
   const run = makeLogicRun(projectId, 'весь проект', findings, trigger);
 
   const now = Date.now();
@@ -779,4 +798,172 @@ export async function resetInstructions(projectId: string): Promise<void> {
 export async function clearAssistantRuns(projectId: string): Promise<void> {
   const keys = await db.assistantRuns.where('projectId').equals(projectId).primaryKeys();
   await db.assistantRuns.bulkDelete(keys);
+}
+
+// ---------------------------------------------------------------------------
+// План подраздела: объёмы пунктов в страницах (загружается пользователем)
+// ---------------------------------------------------------------------------
+
+export interface SectionPlanDraft {
+  projectId: string;
+  sectionId: string;
+  /** Номер параграфа («2.1»). */
+  sectionCode?: string;
+  items: SectionPlanItem[];
+  wordsPerPage: number;
+  maxPages: number | null;
+  sourceFileName: string;
+}
+
+/** Сохраняет план подраздела (один на раздел; существующий заменяется). */
+export async function saveSectionPlan(draft: SectionPlanDraft): Promise<SectionPlan> {
+  const existing = await db.sectionPlans.where('sectionId').equals(draft.sectionId).first();
+  const now = Date.now();
+  const plan: SectionPlan = existing
+    ? { ...existing, ...draft, updatedAt: now }
+    : { id: newId(), ...draft, createdAt: now, updatedAt: now };
+  await db.sectionPlans.put(plan);
+  return plan;
+}
+
+/** Удаляет план подраздела. */
+export async function deleteSectionPlan(sectionId: string): Promise<void> {
+  await db.sectionPlans.where('sectionId').equals(sectionId).delete();
+}
+
+// ---------------------------------------------------------------------------
+// Параметры работы: вид, формат, объём, нумерация, ручная структура
+// ---------------------------------------------------------------------------
+
+/** Настройки работы проекта; при первом обращении создаются по умолчанию. */
+export async function ensureWorkSettings(projectId: string): Promise<WorkSettings> {
+  const existing = await db.workSettings.where('projectId').equals(projectId).first();
+  if (existing) return existing;
+  const created = makeWorkSettings(projectId);
+  await db.workSettings.put(created);
+  return created;
+}
+
+export async function saveWorkSettings(
+  settings: WorkSettings,
+): Promise<WorkSettings> {
+  const next: WorkSettings = { ...settings, updatedAt: Date.now() };
+  await db.workSettings.put(next);
+  return next;
+}
+
+export interface CreateStructureResult {
+  chapters: number;
+  paragraphs: number;
+}
+
+/**
+ * Создаёт разделы по ручной структуре работы: главы («Глава N. Название»)
+ * и параграфы («N.M. Название») с parentId на главу. Существующие разделы
+ * с такими названиями не дублируются. Планы подразделов не создаются.
+ */
+export async function createSectionsFromStructure(
+  projectId: string,
+  structure: WorkStructureChapter[],
+): Promise<CreateStructureResult> {
+  const existing = await db.sections.where('projectId').equals(projectId).toArray();
+  const byTitle = new Map(existing.map((section) => [section.title.trim(), section]));
+  let order = existing.reduce((max, section) => Math.max(max, section.order), -1);
+  let chapters = 0;
+  let paragraphs = 0;
+
+  const toAddSections: Section[] = [];
+  const toAddVariants: TextVariant[] = [];
+  const now = Date.now();
+
+  for (let ci = 0; ci < structure.length; ci += 1) {
+    const chapter = structure[ci];
+    if (!chapter.title.trim()) continue;
+    const chapterText = workChapterTitle(ci, chapter.title);
+    let chapterSection = byTitle.get(chapterText);
+
+    if (!chapterSection) {
+      chapterSection = makeSection(projectId, ++order, chapterText);
+      chapterSection.contentUpdatedAt = now;
+      byTitle.set(chapterText, chapterSection);
+      toAddSections.push(chapterSection);
+      toAddVariants.push(
+        makeVariant({ projectId, sectionId: chapterSection.id, text: '' }),
+      );
+      chapters += 1;
+    }
+
+    for (let pi = 0; pi < chapter.paragraphs.length; pi += 1) {
+      const paragraph = chapter.paragraphs[pi];
+      if (!paragraph.title.trim()) continue;
+      const paragraphText = workParagraphTitle(ci, pi, paragraph.title);
+      if (byTitle.has(paragraphText)) continue;
+      const section = makeSection(projectId, ++order, paragraphText);
+      section.parentId = chapterSection.id;
+      section.contentUpdatedAt = now;
+      byTitle.set(paragraphText, section);
+      toAddSections.push(section);
+      toAddVariants.push(makeVariant({ projectId, sectionId: section.id, text: '' }));
+      paragraphs += 1;
+    }
+  }
+
+  if (toAddSections.length > 0) {
+    await db.transaction('rw', db.sections, db.variants, async () => {
+      await db.sections.bulkAdd(toAddSections);
+      await db.variants.bulkAdd(toAddVariants);
+    });
+  }
+
+  return { chapters, paragraphs };
+}
+
+export interface ApplyWorkSettingsResult {
+  plansUpdated: number;
+  minWords: number;
+  maxWords: number;
+  paragraphs: number;
+}
+
+/**
+ * Применяет параметры работы к существующим данным: пересчитывает «слов на
+ * страницу» во всех планах подразделов и средний объём параграфа для ассистента.
+ */
+export async function applyWorkSettingsToData(
+  projectId: string,
+  settings: WorkSettings,
+): Promise<ApplyWorkSettingsResult> {
+  const wpp = effectiveWordsPerPage(settings.format);
+  const plans = await db.sectionPlans.where('projectId').equals(projectId).toArray();
+  let plansUpdated = 0;
+  for (const plan of plans) {
+    if (plan.wordsPerPage !== wpp) {
+      await db.sectionPlans.update(plan.id, { wordsPerPage: wpp, updatedAt: Date.now() });
+      plansUpdated += 1;
+    }
+  }
+
+  // Средний объём параграфа: целевые слова / (главы × параграфы) или по планам.
+  let paragraphs = 0;
+  let wordsPerParagraph = 0;
+  const chapterCount = settings.chapters ?? 0;
+  const perChapter = settings.paragraphsPerChapter ?? 0;
+  if (settings.targetWords && chapterCount > 0 && perChapter > 0) {
+    paragraphs = chapterCount * perChapter;
+    wordsPerParagraph = Math.round(settings.targetWords / paragraphs);
+  } else if (settings.targetPages && chapterCount > 0 && perChapter > 0) {
+    paragraphs = chapterCount * perChapter;
+    wordsPerParagraph = Math.round((settings.targetPages * wpp) / paragraphs);
+  }
+
+  if (wordsPerParagraph > 0) {
+    const tolerance = Math.max(0, Math.min(50, settings.tolerancePct)) / 100;
+    const minWords = Math.max(50, Math.round((wordsPerParagraph * (1 - tolerance)) / 10) * 10);
+    const maxWords = Math.max(minWords, Math.round((wordsPerParagraph * (1 + tolerance)) / 10) * 10);
+    const count = Math.max(2, Math.min(20, settings.paragraphsPerChapter ?? 6));
+    await saveAssistantSettings({ minWords, maxWords, paragraphs: count });
+    return { plansUpdated, minWords, maxWords, paragraphs: count };
+  }
+
+  return { plansUpdated, minWords: 0, maxWords: 0, paragraphs: 0 };
 }

@@ -8,7 +8,9 @@ import type {
   CheckIssue,
   CheckRun,
   LogicRun,
+  SectionPlan,
   TextVariant,
+  WorkSettings,
 } from './types';
 
 export interface ProjectCounts {
@@ -46,6 +48,14 @@ export function useSectionVariants(sectionId: string | null) {
     async (): Promise<TextVariant[]> =>
       sectionId ? db.variants.where('sectionId').equals(sectionId).sortBy('version') : [],
     [sectionId],
+  );
+}
+
+/** Все варианты текстов проекта: нужны для экспорта раздела вместе с подразделами. */
+export function useProjectVariants(projectId: string) {
+  return useLiveQuery(
+    () => db.variants.where('projectId').equals(projectId).toArray(),
+    [projectId],
   );
 }
 
@@ -174,6 +184,32 @@ export function useAssistantRuns(projectId: string) {
       const runs = await db.assistantRuns.where('projectId').equals(projectId).toArray();
       return runs.sort((a, b) => b.createdAt - a.createdAt);
     },
+    [projectId],
+  );
+}
+
+/** План подраздела (если загружен). */
+export function useSectionPlan(sectionId: string | null) {
+  return useLiveQuery(
+    async (): Promise<SectionPlan | undefined> =>
+      sectionId ? db.sectionPlans.where('sectionId').equals(sectionId).first() : undefined,
+    [sectionId],
+  );
+}
+
+/** Все планы подразделов проекта. */
+export function useSectionPlans(projectId: string) {
+  return useLiveQuery(
+    () => db.sectionPlans.where('projectId').equals(projectId).toArray(),
+    [projectId],
+  );
+}
+
+/** Параметры работы проекта (вид, формат, объём, нумерация, структура). */
+export function useWorkSettings(projectId: string) {
+  return useLiveQuery(
+    async (): Promise<WorkSettings | undefined> =>
+      db.workSettings.where('projectId').equals(projectId).first(),
     [projectId],
   );
 }

@@ -11,8 +11,10 @@ import type {
   Quote,
   Section,
   SectionContract,
+  SectionPlan,
   Source,
   TextVariant,
+  WorkSettings,
 } from './types';
 
 export class AppDatabase extends Dexie {
@@ -29,6 +31,8 @@ export class AppDatabase extends Dexie {
   settings!: Table<AssistantSettings, string>;
   assistantRuns!: Table<AssistantRun, string>;
   instructions!: Table<AssistantInstruction, string>;
+  sectionPlans!: Table<SectionPlan, string>;
+  workSettings!: Table<WorkSettings, string>;
 
   constructor() {
     super('science-writer');
@@ -55,6 +59,12 @@ export class AppDatabase extends Dexie {
     });
     this.version(5).stores({
       instructions: 'id, projectId, scope, action, sectionId, order',
+    });
+    this.version(6).stores({
+      sectionPlans: 'id, projectId, sectionId',
+    });
+    this.version(7).stores({
+      workSettings: 'id, projectId',
     });
   }
 }

@@ -7,15 +7,21 @@ import type {
   Quote,
   Section,
   SectionContract,
+  SectionPlan,
   Source,
 } from '../../db/types';
+import { planPromptBlock, planTotals } from '../sectionPlan';
+import { countWords } from '../words';
 import type { LlmMessage } from './types';
+
+export { countWords };
 
 /** Бюджеты символов: контекст не должен раздувать запрос. */
 const LIMITS = {
   /** Бюджет блока «правила + инструкции» (инструкции не обрезаются по середине). */
   system: 8000,
   contract: 2500,
+  plan: 3500,
   sample: 1200,
   samples: 2,
   glossary: 1500,
@@ -36,6 +42,10 @@ export interface PromptContext {
   project: Project;
   section: Section | null;
   contract: SectionContract | null;
+  /** План подраздела (объёмы по пунктам), если загружен пользователем. */
+  plan: SectionPlan | null;
+  /** Допустимое отклонение объёма, % (из параметров работы). */
+  tolerancePct?: number;
   latestText: string;
   samples: { title: string; text: string }[];
   claims: Claim[];
@@ -43,20 +53,25 @@ export interface PromptContext {
   quotes: Quote[];
 }
 
-/** Загружает всё, что нужно для промпта: проект, раздел, контракт, эталоны, глоссарий. */
+/** Загружает всё, что нужно для промпта: проект, раздел, контракт, план, эталоны, глоссарий. */
 export async function loadPromptContext(
   projectId: string,
   sectionId: string | null,
 ): Promise<PromptContext> {
-  const [project, sections, variants, contracts, claims, sources, quotes] = await Promise.all([
-    db.projects.get(projectId),
-    db.sections.where('projectId').equals(projectId).sortBy('order'),
-    db.variants.where('projectId').equals(projectId).toArray(),
-    db.contracts.where('projectId').equals(projectId).toArray(),
-    db.claims.where('projectId').equals(projectId).toArray(),
-    db.sources.where('projectId').equals(projectId).toArray(),
-    db.quotes.where('projectId').equals(projectId).toArray(),
-  ]);
+  const [project, sections, variants, contracts, claims, sources, quotes, plan, work] =
+    await Promise.all([
+      db.projects.get(projectId),
+      db.sections.where('projectId').equals(projectId).sortBy('order'),
+      db.variants.where('projectId').equals(projectId).toArray(),
+      db.contracts.where('projectId').equals(projectId).toArray(),
+      db.claims.where('projectId').equals(projectId).toArray(),
+      db.sources.where('projectId').equals(projectId).toArray(),
+      db.quotes.where('projectId').equals(projectId).toArray(),
+      sectionId
+        ? db.sectionPlans.where('sectionId').equals(sectionId).first()
+        : Promise.resolve(undefined),
+      db.workSettings.where('projectId').equals(projectId).first(),
+    ]);
 
   if (!project) throw new Error('Проект не найден.');
 
@@ -99,6 +114,8 @@ export async function loadPromptContext(
     project,
     section,
     contract,
+    plan: plan ?? null,
+    tolerancePct: work?.tolerancePct,
     latestText,
     samples: approved,
     claims: claims.filter((claim) => claim.sectionId === sectionId),
@@ -109,6 +126,10 @@ export async function loadPromptContext(
 
 function contextBlocks(ctx: PromptContext): string[] {
   const blocks: string[] = [];
+
+  if (ctx.plan && ctx.plan.items.length > 0) {
+    blocks.push(cut(planPromptBlock(ctx.plan, ctx.tolerancePct), LIMITS.plan));
+  }
 
   if (ctx.contract) {
     const parts: string[] = [];
@@ -235,7 +256,17 @@ export function buildPrompt(
   switch (action) {
     case 'generate_section': {
       user = `Сгенерируй текст раздела. ${sectionHeader(ctx)}`;
-      user += `\nОбъём: от ${minWords} до ${maxWords} слов, ${paragraphs} абзацев по 150–250 слов. Не сокращай и не резюмируй — давай полный текст раздела.`;
+      if (ctx.plan && ctx.plan.items.length > 0) {
+        const totals = planTotals(ctx.plan);
+        const limit = totals.limitWords
+          ? ` Не более ${totals.limitWords} слов (${ctx.plan.maxPages} стр.).`
+          : '';
+        user += `\nОбъём: строго по плану подраздела — суммарно ${totals.minWords}–${totals.maxWords} слов.${limit}`;
+        user +=
+          '\nПиши пункт за пунктом по плану, каждый пункт начинай заголовком «### N. Название» и держи его объём в пределах ±10 %. Не сокращай и не резюмируй — давай полный текст раздела.';
+      } else {
+        user += `\nОбъём: от ${minWords} до ${maxWords} слов, ${paragraphs} абзацев по 150–250 слов. Не сокращай и не резюмируй — давай полный текст раздела.`;
+      }
       user += '\nКаждый абзац — одна законченная мысль с проверяемым утверждением или фактом.';
       if (userInput) user += `\nУточнение исполнителя: ${userInput}`;
       if (ctx.latestText.trim()) {
@@ -321,11 +352,7 @@ export function buildPrompt(
 }
 
 /** Подсчёт слов в тексте (для контроля объёма сгенерированного параграфа). */
-export function countWords(text: string): number {
-  const trimmed = text.trim();
-  if (!trimmed) return 0;
-  return trimmed.split(/\s+/).filter((token) => /[\p{L}\p{N}]/u.test(token)).length;
-}
+// countWords импортируется из ../words и реэкспортируется выше.
 
 /** Нужно ли предупредить о недоборе объёма. */
 export function isTooShort(text: string, minWords: number): boolean {

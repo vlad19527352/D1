@@ -1,5 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
-import { useAssistantRuns, useAssistantSettings, useInstructions, useSections } from '../db/queries';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useAssistantRuns,
+  useAssistantSettings,
+  useInstructions,
+  useSectionPlan,
+  useSections,
+  useWorkSettings,
+} from '../db/queries';
 import type { AssistantAction, AssistantRunStatus } from '../db/types';
 import {
   addExtractedClaims,
@@ -9,6 +16,8 @@ import {
 } from '../db/ops';
 import { useUi } from '../store/ui';
 import { Badge, Button, SELECT_CLASS } from './ui';
+import { SectionPlanEditor } from './SectionPlanEditor';
+import { PlanCheckView } from './PlanCheckView';
 import {
   activeInstructions,
   buildPrompt,
@@ -17,6 +26,7 @@ import {
   parseClaimsJson,
   providerDef,
 } from '../lib/assistant';
+import { checkPlanText, matchedPlanLines } from '../lib/sectionPlan';
 import { errorMessage } from '../lib/format';
 import { useAsyncAction } from '../lib/hooks';
 import {
@@ -101,6 +111,25 @@ export function AssistantWork({ projectId }: { projectId: string }) {
   const words = countWords(output);
   const minWords = settings?.minWords ?? 1000;
   const tooShort = output.trim().length > 0 && !streaming && words < minWords;
+
+  // План подраздела: сверка ответа модели с объёмами по пунктам плана.
+  const plan = useSectionPlan(sectionId);
+  const work = useWorkSettings(projectId);
+  const planCheck = useMemo(
+    () =>
+      plan && action === 'generate_section' && output.trim() && !streaming
+        ? checkPlanText(output, plan, work?.tolerancePct)
+        : null,
+    [plan, action, output, streaming, work?.tolerancePct],
+  );
+  // Строки ответа, совпавшие с пунктами плана, — выделяются жирным.
+  const planLines = useMemo(
+    () =>
+      plan && action === 'generate_section' && output.trim()
+        ? new Set(matchedPlanLines(output, plan))
+        : null,
+    [plan, action, output],
+  );
 
   const send = async () => {
     if (!canSend || !settings || !sectionId || !provider) return;
@@ -264,6 +293,8 @@ export function AssistantWork({ projectId }: { projectId: string }) {
 
       <p className="text-[11px] leading-snug text-slate-500">{ASSISTANT_ACTION_HINT[action]}</p>
 
+      {sectionId && <SectionPlanEditor projectId={projectId} sectionId={sectionId} />}
+
       <textarea
         value={input}
         onChange={(e) => setInput(e.target.value)}
@@ -315,7 +346,21 @@ export function AssistantWork({ projectId }: { projectId: string }) {
             ref={outputRef}
             className="max-h-72 overflow-auto whitespace-pre-wrap px-3 py-2 text-sm leading-6 text-slate-200"
           >
-            {output}
+            {planLines && planLines.size > 0
+              ? output.split('\n').map((line, index) => (
+                  <span
+                    key={index}
+                    className={
+                      planLines.has(index)
+                        ? 'font-semibold text-emerald-200'
+                        : undefined
+                    }
+                  >
+                    {line}
+                    {'\n'}
+                  </span>
+                ))
+              : output}
           </div>
         </div>
       )}
@@ -326,6 +371,8 @@ export function AssistantWork({ projectId }: { projectId: string }) {
           попросить модель дописать текст до объёма (или поднимите лимит токенов ответа).
         </div>
       )}
+
+      {planCheck && <PlanCheckView result={planCheck} />}
 
       {note && <p className="text-xs text-emerald-400">{note}</p>}
 

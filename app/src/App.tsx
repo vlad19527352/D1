@@ -6,6 +6,7 @@ import { useUi } from './store/ui';
 import { Sidebar } from './components/Sidebar';
 import { InlineEdit } from './components/InlineEdit';
 import { TextsPage } from './pages/TextsPage';
+import { WorkPage } from './pages/WorkPage';
 import { SourcesPage } from './pages/SourcesPage';
 import { SearchPage } from './pages/SearchPage';
 import { QuotesPage } from './pages/QuotesPage';
@@ -75,6 +76,7 @@ export default function App() {
         <main className="flex min-h-0 flex-1">
           <div className="min-w-0 flex-1 overflow-auto p-6">
             {tab === 'texts' && <TextsPage projectId={projectId} />}
+            {tab === 'work' && <WorkPage projectId={projectId} />}
             {tab === 'sources' && <SourcesPage projectId={projectId} />}
             {tab === 'search' && <SearchPage />}
             {tab === 'quotes' && <QuotesPage projectId={projectId} />}

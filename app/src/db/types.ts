@@ -284,3 +284,113 @@ export interface AssistantRun {
   appliedVariantId: Id | null;
   createdAt: number;
 }
+
+// ---------------------------------------------------------------------------
+// План подраздела (параграфа): загружается пользователем, задаёт объёмы пунктов
+// ---------------------------------------------------------------------------
+
+/** Пункт плана: верхний уровень или подпункт. */
+export interface SectionPlanItem {
+  id: Id;
+  /** 0 — пункт верхнего уровня, 1 — подпункт внутри предыдущего пункта. */
+  level: 0 | 1;
+  /** Номер пункта («1», «1.1») или пусто, если пункт без номера («Выводы…»). */
+  code: string;
+  title: string;
+  /** Объём пункта в страницах: минимум и максимум (одно число — равны). */
+  pagesMin: number | null;
+  pagesMax: number | null;
+}
+
+// ---------------------------------------------------------------------------
+// Параметры работы: вид, формат страницы, объём, нумерация, структура
+// ---------------------------------------------------------------------------
+
+/** Вид научной работы (один на проект, выбирается в начале). */
+export type WorkKind =
+  | 'dissertation'
+  | 'vkr'
+  | 'coursework'
+  | 'referat'
+  | 'article'
+  | 'monograph';
+
+/** Формат страницы и текста (используется и при экспорте .docx). */
+export interface WorkFormat {
+  paper: 'A4' | 'A5';
+  fontFamily: string;
+  fontSize: number;
+  /** Межстрочный интервал: 1, 1.5 или 2. */
+  lineSpacing: number;
+  /** Поля страницы, мм. */
+  marginLeft: number;
+  marginRight: number;
+  marginTop: number;
+  marginBottom: number;
+  /** Выравнивание абзаца. */
+  align: 'both' | 'left';
+  /** Абзацный отступ, см. */
+  firstLineIndent: number;
+  /** Нумерация страниц в экспорте. */
+  pageNumbers: boolean;
+  /** Слов на страницу; null — авто-расчёт по формату. */
+  wordsPerPage: number | null;
+}
+
+/** Параграф в ручной структуре работы (черновик до создания разделов). */
+export interface WorkStructureParagraph {
+  id: Id;
+  title: string;
+}
+
+/** Глава в ручной структуре работы. */
+export interface WorkStructureChapter {
+  id: Id;
+  title: string;
+  paragraphs: WorkStructureParagraph[];
+}
+
+/** Настройки работы: одна запись на проект. */
+export interface WorkSettings {
+  id: Id;
+  projectId: Id;
+  kind: WorkKind;
+  format: WorkFormat;
+  /** Целевой объём всей работы, стр. и слов (необязательно). */
+  targetPages: number | null;
+  targetWords: number | null;
+  /** Примерное число глав и параграфов в главе. */
+  chapters: number | null;
+  paragraphsPerChapter: number | null;
+  /** Допустимое отклонение объёма пункта от плана, %. */
+  tolerancePct: number;
+  /** Обязательные элементы работы. */
+  requiredElements: {
+    intro: boolean;
+    conclusion: boolean;
+    bibliography: boolean;
+    appendices: boolean;
+  };
+  /** Глубина нумерации: 2 — 1.1, 3 — 1.1.1. */
+  numberingDepth: 2 | 3;
+  /** Ручная структура работы (главы → параграфы). */
+  structure: WorkStructureChapter[];
+  updatedAt: number;
+}
+
+/** План подраздела (параграфа). Один на раздел, привязывается к sectionId. */
+export interface SectionPlan {
+  id: Id;
+  projectId: Id;
+  sectionId: Id;
+  /** Номер параграфа («2.1»): глава — одна цифра, параграф — «глава.номер». */
+  sectionCode?: string;
+  items: SectionPlanItem[];
+  /** Сколько слов в одной странице (14 pt, 1.5 интервала — по умолчанию 250). */
+  wordsPerPage: number;
+  /** Общий лимит объёма («не более N стр.»), если указан в плане. */
+  maxPages: number | null;
+  sourceFileName: string;
+  createdAt: number;
+  updatedAt: number;
+}

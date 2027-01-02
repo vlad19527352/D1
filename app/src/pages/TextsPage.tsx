@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSectionVariants, useSections } from '../db/queries';
+import { useProjectVariants, useSectionVariants, useSections, useWorkSettings } from '../db/queries';
 import type { Section, TextVariant, VariantStatus } from '../db/types';
 import {
   createNextVariant,
@@ -19,7 +19,7 @@ import { InlineEdit } from '../components/InlineEdit';
 import { readTextFile, sectionTitleFromFile } from '../lib/importFile';
 import { errorMessage, textStats } from '../lib/format';
 import { useAsyncAction } from '../lib/hooks';
-import { docxFileName, exportDocx } from '../lib/exportDocx';
+import { docxFileName, exportDocxBlocks, type DocxBlock, type DocxOptions } from '../lib/exportDocx';
 import { isLockedBySupervisor, needsRecheck, supervisorOutdated } from '../lib/logic';
 import {
   SUPERVISOR_STATUS_LABEL,
@@ -40,6 +40,23 @@ export function TextsPage({ projectId }: { projectId: string }) {
   const { busy, error: importError, setError: setImportError, run: runBusy } = useAsyncAction();
 
   const sections = useSections(projectId);
+  // Формат экспорта .docx берётся из параметров работы (вкладка «Работа»).
+  const workSettings = useWorkSettings(projectId);
+  const docxOptions: DocxOptions | undefined = workSettings
+    ? {
+        paper: workSettings.format.paper,
+        fontFamily: workSettings.format.fontFamily,
+        fontSize: workSettings.format.fontSize,
+        lineSpacing: workSettings.format.lineSpacing,
+        marginLeft: workSettings.format.marginLeft,
+        marginRight: workSettings.format.marginRight,
+        marginTop: workSettings.format.marginTop,
+        marginBottom: workSettings.format.marginBottom,
+        align: workSettings.format.align,
+        firstLineIndent: workSettings.format.firstLineIndent,
+        pageNumbers: workSettings.format.pageNumbers,
+      }
+    : undefined;
   const activeSectionId = useUi((s) => s.activeSectionId);
   const setActiveSectionId = useUi((s) => s.setActiveSectionId);
   const activeVariantId = useUi((s) => s.activeVariantId);
@@ -79,6 +96,43 @@ export function TextsPage({ projectId }: { projectId: string }) {
     });
 
   const hasChildren = (sections ?? []).some((s) => s.parentId === sectionId);
+  const projectVariants = useProjectVariants(projectId);
+
+  /**
+   * Экспорт раздела: если у раздела есть подразделы, документ собирается
+   * из него самого и всех вложенных подразделов (по порядку) — заголовок
+   * главы, затем подзаголовки параграфов с их последними версиями текста.
+   */
+  const handleExport = () => {
+    if (!section) return;
+    const blocks: DocxBlock[] = [];
+    const childrenOf = (id: string) => (sections ?? []).filter((s) => s.parentId === id);
+    const latestVariantOf = (id: string, own: TextVariant | null): TextVariant | null => {
+      if (own) return own;
+      const list = (projectVariants ?? []).filter((v) => v.sectionId === id);
+      if (list.length === 0) return null;
+      return list.reduce((best, item) => (item.version > best.version ? item : best));
+    };
+    const walk = (current: Section, isRoot: boolean) => {
+      blocks.push({ text: current.title, style: isRoot ? 'title' : 'heading' });
+      const own = latestVariantOf(current.id, isRoot ? variant : null);
+      if (own?.text.trim()) blocks.push({ text: own.text, style: 'paragraph' });
+      for (const child of childrenOf(current.id)) walk(child, false);
+    };
+    walk(section, true);
+    if (blocks.length <= 1) {
+      setImportError(
+        'В разделе нет текста: выберите раздел с текстом или сгенерируйте/загрузите текст.',
+      );
+      return;
+    }
+    setImportError('');
+    exportDocxBlocks(
+      docxFileName(section.title, variant?.version ?? 1),
+      blocks,
+      docxOptions,
+    );
+  };
   const canSplit =
     !!section &&
     !!variant &&
@@ -189,7 +243,12 @@ export function TextsPage({ projectId }: { projectId: string }) {
           onSelectVariant={setActiveVariantId}
           onCreateVersion={createVersion}
           onImport={handleImport}
-          sectionTitle={section?.title ?? ''}
+          onExport={handleExport}
+          exportHint={
+            hasChildren
+              ? 'Скачать главу целиком (.docx): заголовок и все вложенные подразделы'
+              : 'Скачать текст раздела в Word (.docx) вместе со списком источников, если он есть в тексте'
+          }
         />
 
         {importError && (
@@ -316,7 +375,8 @@ function VariantToolbar({
   onSelectVariant,
   onCreateVersion,
   onImport,
-  sectionTitle,
+  onExport,
+  exportHint,
 }: {
   variants: TextVariant[];
   variant: TextVariant | null;
@@ -332,7 +392,8 @@ function VariantToolbar({
   onSelectVariant: (id: string) => void;
   onCreateVersion: () => void;
   onImport: (file: File) => void;
-  sectionTitle: string;
+  onExport: () => void;
+  exportHint: string;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -387,11 +448,9 @@ function VariantToolbar({
           Новая версия
         </Button>
         <Button
-          onClick={() =>
-            variant && exportDocx(docxFileName(sectionTitle, variant.version), sectionTitle, variant.text)
-          }
-          disabled={!variant || busy}
-          title="Скачать текст раздела в Word (.docx) вместе со списком источников, если он есть в тексте"
+          onClick={onExport}
+          disabled={busy}
+          title={exportHint}
         >
           Экспорт .docx
         </Button>

@@ -110,6 +110,11 @@ export const LOGIC_RULE_LABEL: Record<string, string> = {
   claim_link_broken: 'битая связь утверждений',
   claim_link_contradicts: 'связь «противоречит»',
   claim_duplicate: 'дубль утверждений',
+  plan_no_markers: 'план: нет разметки по пунктам',
+  plan_missing_item: 'план: пункт не найден',
+  plan_volume_deviation: 'план: объём пункта вне допуска',
+  plan_extra_block: 'план: блок вне плана',
+  plan_total_volume: 'план: общий объём',
 };
 
 export const FINDING_SEVERITY_LABEL: Record<FindingSeverity, string> = {

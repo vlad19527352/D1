@@ -2,6 +2,7 @@ import { create } from 'zustand';
 
 export type TabKey =
   | 'texts'
+  | 'work'
   | 'sources'
   | 'search'
   | 'quotes'

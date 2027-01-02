@@ -7,8 +7,10 @@ import type {
   Quote,
   Section,
   SectionContract,
+  SectionPlan,
   TextVariant,
 } from '../db/types';
+import { checkPlanText } from './sectionPlan';
 
 /** Данные, которые нужны движку проверок логической целостности. */
 export interface LogicInput {
@@ -18,6 +20,10 @@ export interface LogicInput {
   contracts: SectionContract[];
   claims: Claim[];
   quotes: Quote[];
+  /** Планы подразделов: сверка текста с объёмами по пунктам. */
+  plans: SectionPlan[];
+  /** Допустимое отклонение объёма, % (из параметров работы; по умолчанию 10). */
+  tolerancePct?: number;
 }
 
 /** Последний (актуальный) вариант текста для каждого раздела. */
@@ -96,11 +102,13 @@ function finding(
  */
 export function evaluateLogic(input: LogicInput): LogicFinding[] {
   const findings: LogicFinding[] = [];
-  const { project, sections, variants, contracts, claims } = input;
+  const { project, sections, variants, contracts, claims, plans, tolerancePct } = input;
 
   const latest = latestVariants(variants);
   const contractBySection = new Map<string, SectionContract>();
   for (const contract of contracts) contractBySection.set(contract.sectionId, contract);
+  const planBySection = new Map<string, SectionPlan>();
+  for (const plan of plans) planBySection.set(plan.sectionId, plan);
   const sectionById = new Map(sections.map((section) => [section.id, section]));
   const claimById = new Map(claims.map((claim) => [claim.id, claim]));
   const glossary = project.glossary.toLowerCase();
@@ -141,6 +149,80 @@ export function evaluateLogic(input: LogicInput): LogicFinding[] {
             'warn',
             `Раздел «${title}» подтверждён научным руководителем, но текст изменён после подтверждения — требуется повторное согласование.`,
             { sectionId: section.id },
+          ),
+        );
+      }
+    }
+
+    // --- План подраздела: пункты, объёмы, лишние блоки ---------------------
+    const plan = planBySection.get(section.id);
+    if (plan && plan.items.length > 0 && text.trim()) {
+      const check = checkPlanText(text, plan, tolerancePct);
+      if (check.noMarkers) {
+        findings.push(
+          finding(
+            'plan_no_markers',
+            'warn',
+            `Текст раздела «${title}» не размечен по пунктам плана (нет заголовков «### N. …»).`,
+            { sectionId: section.id, variantId: variant?.id ?? null },
+          ),
+        );
+      } else {
+        for (const row of check.rows) {
+          const label = row.item.code
+            ? `${row.item.code}. ${row.item.title}`
+            : row.item.title;
+          if (row.status === 'missing') {
+            findings.push(
+              finding(
+                'plan_missing_item',
+                'warn',
+                `Пункт плана «${label}» не найден в тексте раздела «${title}».`,
+                {
+                  sectionId: section.id,
+                  variantId: variant?.id ?? null,
+                  excerpt: row.item.title,
+                },
+              ),
+            );
+          } else if (row.status === 'under' || row.status === 'over') {
+            findings.push(
+              finding(
+                'plan_volume_deviation',
+                'warn',
+                `Пункт плана «${label}»: ${row.actualWords} слов при плане ${row.minWords}–${row.maxWords} (отклонение ${
+                  row.deviationPct > 0 ? '+' : ''
+                }${row.deviationPct} %).`,
+                {
+                  sectionId: section.id,
+                  variantId: variant?.id ?? null,
+                  excerpt: row.item.title,
+                },
+              ),
+            );
+          }
+        }
+        for (const extra of check.extraBlocks) {
+          findings.push(
+            finding(
+              'plan_extra_block',
+              'warn',
+              `В тексте раздела «${title}» есть блок вне плана: «${extra}».`,
+              { sectionId: section.id, variantId: variant?.id ?? null, excerpt: extra },
+            ),
+          );
+        }
+      }
+      if (check.totalStatus !== 'ok') {
+        const limit = check.limitWords ? `, лимит ${check.limitWords} слов` : '';
+        findings.push(
+          finding(
+            'plan_total_volume',
+            'warn',
+            `Общий объём раздела «${title}»: ${check.totalWords} слов — ${
+              check.totalStatus === 'under' ? 'меньше плана' : 'больше плана'
+            } (план ${check.totalMin}–${check.totalMax} слов${limit}).`,
+            { sectionId: section.id, variantId: variant?.id ?? null },
           ),
         );
       }

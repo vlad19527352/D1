@@ -19,3 +19,6 @@ desktop.ini
 output/
 data/*
 !data/dissertation_plan.json
+
+# лог dev-сервера
+vite.log
