@@ -167,6 +167,180 @@ function paragraphXml(
   );
 }
 
+// ---------------------------------------------------------------------------
+// Таблицы markdown → w:tbl
+// ---------------------------------------------------------------------------
+
+type CellAlign = 'left' | 'center' | 'right';
+
+interface TablePiece {
+  kind: 'table';
+  rows: string[][];
+  aligns: (CellAlign | null)[];
+}
+interface TextPiece {
+  kind: 'text';
+  text: string;
+}
+
+/** Строка похожа на строку таблицы: содержит вертикальную черту. */
+function looksLikeTableRow(line: string): boolean {
+  return line.includes('|');
+}
+
+function splitTableRow(line: string): string[] {
+  let value = line.trim();
+  if (value.startsWith('|')) value = value.slice(1);
+  if (value.endsWith('|')) value = value.slice(0, -1);
+  return value.split('|').map((cell) => cell.trim());
+}
+
+/** Строка-разделитель markdown-таблицы: «| --- | :---: | ---: |». */
+function parseSeparatorRow(line: string): (CellAlign | null)[] | null {
+  const cells = splitTableRow(line);
+  if (cells.length === 0) return null;
+  const aligns: (CellAlign | null)[] = [];
+  for (const cell of cells) {
+    if (!/^:?-{2,}:?$/.test(cell.replace(/\s+/g, ''))) return null;
+    const left = cell.startsWith(':');
+    const right = cell.endsWith(':');
+    aligns.push(left && right ? 'center' : right ? 'right' : left ? 'left' : null);
+  }
+  return aligns;
+}
+
+/** Делит текст на обычные фрагменты и markdown-таблицы. */
+function splitTableBlocks(text: string): (TablePiece | TextPiece)[] {
+  const lines = text.split('\n');
+  const out: (TablePiece | TextPiece)[] = [];
+  let buffer: string[] = [];
+  const flush = () => {
+    if (buffer.length > 0) {
+      out.push({ kind: 'text', text: buffer.join('\n') });
+      buffer = [];
+    }
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const next = i + 1 < lines.length ? lines[i + 1] : '';
+    const aligns = looksLikeTableRow(line) && looksLikeTableRow(next)
+      ? parseSeparatorRow(next)
+      : null;
+    if (!aligns) {
+      buffer.push(line);
+      i += 1;
+      continue;
+    }
+
+    flush();
+    const header = splitTableRow(line);
+    const width = Math.max(1, header.length);
+    const rows: string[][] = [header];
+    i += 2;
+    while (i < lines.length && looksLikeTableRow(lines[i])) {
+      const cells = splitTableRow(lines[i]);
+      const row = cells.slice(0, width);
+      while (row.length < width) row.push('');
+      rows.push(row);
+      i += 1;
+    }
+    for (const row of rows) {
+      while (row.length < width) row.push('');
+    }
+    const columnAligns: (CellAlign | null)[] = [];
+    for (let c = 0; c < width; c += 1) columnAligns.push(aligns[c] ?? null);
+    out.push({ kind: 'table', rows, aligns: columnAligns });
+  }
+  flush();
+  return out;
+}
+
+/** Абзац внутри ячейки таблицы: без красной строки, одинарный интервал. */
+function cellParagraphXml(
+  text: string,
+  format: Required<DocxOptions>,
+  options: { bold?: boolean; align?: CellAlign } = {},
+): string {
+  const half = Math.round(format.fontSize * 2);
+  const font = escapeXml(format.fontFamily);
+  const runProps =
+    `<w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:cs="${font}"/>` +
+    (options.bold ? '<w:b/>' : '') +
+    `<w:sz w:val="${half}"/><w:szCs w:val="${half}"/>`;
+  const jc = options.align ?? 'left';
+  const value = escapeXml(text).replace(/\n/g, '</w:t><w:br/><w:t xml:space="preserve">');
+  return (
+    '<w:p><w:pPr>' +
+    '<w:spacing w:line="240" w:lineRule="auto" w:before="20" w:after="20"/>' +
+    `<w:jc w:val="${jc}"/>` +
+    '</w:pPr>' +
+    `<w:r><w:rPr>${runProps}</w:rPr><w:t xml:space="preserve">${value}</w:t></w:r></w:p>`
+  );
+}
+
+/** Таблица Word: рамки, шапка жирным, ширины поровну на всю ширину текста. */
+function tableXml(
+  rows: string[][],
+  aligns: (CellAlign | null)[],
+  format: Required<DocxOptions>,
+): string {
+  const columns = Math.max(1, ...rows.map((row) => row.length));
+  const textWidth =
+    PAPER_SIZES[format.paper].w -
+    mmToTwips(format.marginLeft) -
+    mmToTwips(format.marginRight);
+  const colWidth = Math.max(400, Math.floor(textWidth / columns));
+
+  const grid = `<w:tblGrid>${Array.from({ length: columns }, () =>
+    `<w:gridCol w:w="${colWidth}"/>`,
+  ).join('')}</w:tblGrid>`;
+
+  const border = (name: string) =>
+    `<w:${name} w:val="single" w:sz="6" w:space="0" w:color="auto"/>`;
+  const borders =
+    '<w:tblBorders>' +
+    ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(border).join('') +
+    '</w:tblBorders>';
+
+  const body = rows
+    .map((row, rowIndex) => {
+      const isHeader = rowIndex === 0;
+      const cells = Array.from({ length: columns }, (_, colIndex) => {
+        const value = (row[colIndex] ?? '').trim();
+        return (
+          '<w:tc><w:tcPr>' +
+          `<w:tcW w:w="${colWidth}" w:type="dxa"/>` +
+          (isHeader ? '<w:shd w:val="clear" w:color="auto" w:fill="EDF2F7"/>' : '') +
+          '</w:tcPr>' +
+          cellParagraphXml(value, format, {
+            bold: isHeader,
+            align: isHeader ? 'center' : aligns[colIndex] ?? 'left',
+          }) +
+          '</w:tc>'
+        );
+      }).join('');
+      const trPr = isHeader ? '<w:trPr><w:tblHeader/></w:trPr>' : '';
+      return `<w:tr>${trPr}${cells}</w:tr>`;
+    })
+    .join('');
+
+  return (
+    '<w:tbl><w:tblPr>' +
+    `<w:tblW w:w="${colWidth * columns}" w:type="dxa"/>` +
+    borders +
+    '<w:tblCellMar>' +
+    '<w:top w:w="60" w:type="dxa"/><w:left w:w="90" w:type="dxa"/>' +
+    '<w:bottom w:w="60" w:type="dxa"/><w:right w:w="90" w:type="dxa"/>' +
+    '</w:tblCellMar>' +
+    '</w:tblPr>' +
+    grid +
+    body +
+    '</w:tbl>'
+  );
+}
+
 function buildDocumentXml(
   blocks: DocxBlock[],
   format: Required<DocxOptions>,
@@ -180,9 +354,15 @@ function buildDocumentXml(
     } else if (block.style === 'heading') {
       paragraphs.push(paragraphXml(text, format, { bold: true, center: true, noIndent: true }));
     } else {
-      for (const line of text.replace(/\r\n/g, '\n').split(/\n{2,}/)) {
-        const part = line.trim();
-        if (part) paragraphs.push(paragraphXml(part, format));
+      for (const piece of splitTableBlocks(text.replace(/\r\n?/g, '\n'))) {
+        if (piece.kind === 'table') {
+          paragraphs.push(tableXml(piece.rows, piece.aligns, format));
+          continue;
+        }
+        for (const part of piece.text.split(/\n+/)) {
+          const value = part.trim();
+          if (value) paragraphs.push(paragraphXml(value, format));
+        }
       }
     }
   }

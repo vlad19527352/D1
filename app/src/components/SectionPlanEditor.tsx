@@ -9,6 +9,8 @@ import { useAsyncAction } from '../lib/hooks';
 import { readTextFile } from '../lib/importFile';
 import {
   DEFAULT_WORDS_PER_PAGE,
+  methodsToInline,
+  parseMethodsInline,
   parsePlanText,
   planSummary,
   renumberItems,
@@ -25,6 +27,8 @@ interface DraftItem {
   title: string;
   pagesMin: string;
   pagesMax: string;
+  /** Методы пункта одной строкой через «;». */
+  methods: string;
 }
 
 function toDraft(item: SectionPlanItem): DraftItem {
@@ -35,6 +39,7 @@ function toDraft(item: SectionPlanItem): DraftItem {
     title: item.title,
     pagesMin: item.pagesMin != null ? String(item.pagesMin).replace('.', ',') : '',
     pagesMax: item.pagesMax != null ? String(item.pagesMax).replace('.', ',') : '',
+    methods: methodsToInline(item.methods),
   };
 }
 
@@ -53,6 +58,7 @@ function newDraftItem(level: 0 | 1): DraftItem {
     title: '',
     pagesMin: '',
     pagesMax: '',
+    methods: '',
   };
 }
 
@@ -89,20 +95,36 @@ export function SectionPlanEditor({
   // Черновик синхронизируется с сохранённым планом при смене раздела/плана.
   useEffect(() => {
     if (plan) {
-      setItems(plan.items.map(toDraft));
+      let drafts = plan.items.map(toDraft);
+      // Старые планы хранили методы на уровне параграфа — переносим их в первый пункт,
+      // чтобы пользователь распределил методы по нужным пунктам.
+      const legacy = plan.methods ?? [];
+      const hasItemMethods = drafts.some((item) => item.methods.trim().length > 0);
+      let legacyNote = '';
+      if (legacy.length > 0 && !hasItemMethods) {
+        const first = drafts.findIndex((item) => item.level === 0);
+        if (first >= 0) {
+          drafts = drafts.map((item, index) =>
+            index === first ? { ...item, methods: methodsToInline(legacy) } : item,
+          );
+          legacyNote = 'Методы параграфа перенесены в пункт 1 — распределите их по нужным пунктам.';
+        }
+      }
+      setItems(drafts);
       setWordsPerPage(String(plan.wordsPerPage));
       setMaxPages(plan.maxPages != null ? String(plan.maxPages).replace('.', ',') : '');
       setSourceName(plan.sourceFileName);
       setSectionCode(plan.sectionCode || computedCode);
+      setNote(legacyNote);
     } else {
       setItems([]);
       setWordsPerPage(String(DEFAULT_WORDS_PER_PAGE));
       setMaxPages('');
       setSourceName('');
       setSectionCode(computedCode);
+      setNote('');
     }
     setPasted('');
-    setNote('');
     setError('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan?.id, plan?.updatedAt, sectionId, computedCode]);
@@ -163,6 +185,7 @@ export function SectionPlanEditor({
           title: item.title.trim(),
           pagesMin: parseNum(item.pagesMin),
           pagesMax: parseNum(item.pagesMax),
+          methods: parseMethodsInline(item.methods),
         }))
         .filter((item) => item.title.length > 0);
       if (parsed.length === 0) {
@@ -177,6 +200,8 @@ export function SectionPlanEditor({
         sectionId,
         sectionCode: sectionCode.trim(),
         items: parsed,
+        // Методы теперь живут у пунктов плана; поле параграфа очищаем.
+        methods: [],
         wordsPerPage: wpp,
         maxPages: parseNum(maxPages),
         sourceFileName: sourceName,
@@ -195,6 +220,7 @@ export function SectionPlanEditor({
           title: item.title,
           pagesMin: parseNum(item.pagesMin),
           pagesMax: parseNum(item.pagesMax),
+          methods: parseMethodsInline(item.methods),
         })),
         sectionCode.trim(),
       ).map((item) => ({
@@ -204,6 +230,7 @@ export function SectionPlanEditor({
         title: item.title,
         pagesMin: item.pagesMin != null ? formatNum(item.pagesMin) : '',
         pagesMax: item.pagesMax != null ? formatNum(item.pagesMax) : '',
+        methods: methodsToInline(item.methods),
       })),
     );
   };
@@ -240,6 +267,9 @@ export function SectionPlanEditor({
           <Badge tone="ok">
             {summary?.topCount ?? 0} п. · {formatNum(summary?.minPages ?? 0)}–
             {formatNum(summary?.maxPages ?? 0)} стр.
+            {(summary?.itemsWithMethods ?? 0) > 0
+              ? ` · с методами: ${summary!.itemsWithMethods}`
+              : ''}
           </Badge>
         ) : (
           <Badge tone="neutral">не загружен</Badge>
@@ -253,14 +283,40 @@ export function SectionPlanEditor({
       </div>
 
       {plan && !open && summary && (
-        <p className="border-t border-ink-800 px-3 py-2 text-[11px] leading-5 text-slate-500">
-          Параграф {plan.sectionCode || computedCode || '—'}: пунктов верхнего уровня{' '}
-          {summary.topCount} (всего {summary.itemCount}), объём{' '}
-          {formatNum(summary.minPages)}–{formatNum(summary.maxPages)} стр. ≈{' '}
-          {summary.minWords}–{summary.maxWords} слов
-          {summary.limitPages ? `, лимит ${formatNum(summary.limitPages)} стр.` : ''}. Генерация
-          идёт строго по пунктам плана, после ответа показывается сверка объёмов.
-        </p>
+        <div className="border-t border-ink-800 px-3 py-2">
+          <p className="text-[11px] leading-5 text-slate-500">
+            Параграф {plan.sectionCode || computedCode || '—'}: пунктов верхнего уровня{' '}
+            {summary.topCount} (всего {summary.itemCount}), объём{' '}
+            {formatNum(summary.minPages)}–{formatNum(summary.maxPages)} стр. ≈{' '}
+            {summary.minWords}–{summary.maxWords} слов
+            {summary.limitPages ? `, лимит ${formatNum(summary.limitPages)} стр.` : ''}. Генерация
+            идёт строго по пунктам плана, после ответа показывается сверка объёмов.
+          </p>
+          <div className="mt-1.5">
+            <span className="text-[11px] uppercase tracking-wide text-slate-500">
+              Методы по пунктам
+            </span>
+            {plan.items.some((item) => (item.methods?.length ?? 0) > 0) ? (
+              <ul className="mt-0.5 space-y-0.5">
+                {plan.items
+                  .filter((item) => (item.methods?.length ?? 0) > 0)
+                  .map((item) => (
+                    <li key={item.id} className="text-[11px] text-slate-300">
+                      <span className="text-slate-500">
+                        {item.code ? `${item.code}. ` : ''}
+                        {item.title.length > 60 ? `${item.title.slice(0, 60)}…` : item.title}:
+                      </span>{' '}
+                      {item.methods!.join('; ')}
+                    </li>
+                  ))}
+              </ul>
+            ) : (
+              <p className="text-[11px] text-slate-500">
+                не заданы — методы необязательны; задайте в поле под нужным пунктом («Изменить»)
+              </p>
+            )}
+          </div>
+        </div>
       )}
 
       {open && (
@@ -302,10 +358,8 @@ export function SectionPlanEditor({
           {items.length > 0 && (
             <div className="space-y-1">
               {items.map((item) => (
-                <div
-                  key={item.id}
-                  className={`flex flex-wrap items-center gap-1.5 ${item.level === 1 ? 'pl-4' : ''}`}
-                >
+                <div key={item.id} className={item.level === 1 ? 'pl-4' : ''}>
+                  <div className="flex flex-wrap items-center gap-1.5">
                   <input
                     value={item.code}
                     onChange={(e) => updateItem(item.id, { code: e.target.value })}
@@ -351,6 +405,16 @@ export function SectionPlanEditor({
                   >
                     ✕
                   </button>
+                  </div>
+                  {item.level === 0 && (
+                    <input
+                      value={item.methods}
+                      onChange={(e) => updateItem(item.id, { methods: e.target.value })}
+                      placeholder="Методы пункта (необязательно): сравнительно-правовой анализ; экспертный опрос"
+                      title="Методы применяются в этом пункте; через «;» или «,». Пусто — методы не заданы"
+                      className="mb-1 ml-14 w-full rounded border border-ink-700 bg-ink-900 px-1.5 py-1 text-xs text-slate-100 outline-none placeholder:text-slate-600 focus:border-accent/60"
+                    />
+                  )}
                 </div>
               ))}
             </div>

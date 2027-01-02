@@ -111,6 +111,25 @@ export async function createVariantFromText(params: {
   return variant;
 }
 
+/**
+ * Удаляет версию текста. Единственную версию раздела удалить нельзя:
+ * раздел без текста остался бы без версии. Удаление последней версии
+ * возвращает true, чтобы интерфейс выбрал оставшуюся.
+ */
+export async function deleteVariant(variantId: string): Promise<void> {
+  const variant = await db.variants.get(variantId);
+  if (!variant) return;
+  await assertSectionEditable(variant.sectionId);
+  const variants = await db.variants.where('sectionId').equals(variant.sectionId).toArray();
+  if (variants.length <= 1) {
+    throw new Error(
+      'Нельзя удалить единственную версию раздела. Сначала создайте новую версию.',
+    );
+  }
+  await db.variants.delete(variantId);
+  await touchSectionContent(variant.sectionId);
+}
+
 export async function saveVariantText(variantId: string, text: string): Promise<void> {
   const variant = await db.variants.get(variantId);
   if (variant) await assertSectionEditable(variant.sectionId);
@@ -810,6 +829,8 @@ export interface SectionPlanDraft {
   /** Номер параграфа («2.1»). */
   sectionCode?: string;
   items: SectionPlanItem[];
+  /** Методы, применяемые в параграфе. */
+  methods?: string[];
   wordsPerPage: number;
   maxPages: number | null;
   sourceFileName: string;

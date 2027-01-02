@@ -174,7 +174,7 @@ export function LogicPage({ projectId }: { projectId: string }) {
 
         {!latest ? (
           <p className="text-sm text-slate-500">
-            Прогонов ещё не было. Заполните контракты разделов на вкладке «Карта» и запустите проверку.
+            Прогонов ещё не было. Заполните паспорта разделов на вкладке «Карта» и запустите проверку.
           </p>
         ) : visibleFindings.length === 0 ? (
           <p className="text-sm text-emerald-300">Находок по выбранному фильтру нет.</p>

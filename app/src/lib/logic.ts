@@ -97,7 +97,7 @@ function finding(
 
 /**
  * Движок проверок логической целостности.
- * Контракты разделов и реестр утверждений — источник истины (варианты B и A),
+ * Паспорта разделов и реестр утверждений — источник истины (варианты B и A),
  * результат прогона — обязательный шлюз после каждого изменения текста (вариант C).
  */
 export function evaluateLogic(input: LogicInput): LogicFinding[] {
@@ -113,7 +113,7 @@ export function evaluateLogic(input: LogicInput): LogicFinding[] {
   const claimById = new Map(claims.map((claim) => [claim.id, claim]));
   const glossary = project.glossary.toLowerCase();
 
-  // --- Контракты и структура (вариант B) ------------------------------------
+  // --- Паспорта и структура (вариант B) ------------------------------------
   const promiseOwners = new Map<string, string[]>();
 
   for (const section of sections) {
@@ -122,7 +122,7 @@ export function evaluateLogic(input: LogicInput): LogicFinding[] {
     const text = variant?.text ?? '';
     const title = section.title || 'Без названия';
 
-    // Согласование научным руководителем: проверяется независимо от контракта.
+    // Согласование научным руководителем: проверяется независимо от паспорта.
     if (text.trim()) {
       if (section.supervisorStatus === 'pending') {
         findings.push(
@@ -231,7 +231,7 @@ export function evaluateLogic(input: LogicInput): LogicFinding[] {
     if (!contract) {
       if (text.trim()) {
         findings.push(
-          finding('no_contract', 'warn', `У раздела «${title}» нет контракта (цель и тезис).`, {
+          finding('no_contract', 'warn', `У раздела «${title}» нет паспорта (цель и тезис).`, {
             sectionId: section.id,
             variantId: variant?.id ?? null,
           }),
@@ -245,7 +245,7 @@ export function evaluateLogic(input: LogicInput): LogicFinding[] {
         finding(
           'contract_incomplete',
           'warn',
-          `Контракт раздела «${title}» не заполнен: нужны цель и главный тезис.`,
+          `Паспорт раздела «${title}» не заполнен: нужны цель и главный тезис.`,
           { sectionId: section.id },
         ),
       );

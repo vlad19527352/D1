@@ -91,8 +91,8 @@ export const SECTION_LABEL: Record<string, string> = {
 // --- Логика и реестр утверждений --------------------------------------------
 
 export const LOGIC_RULE_LABEL: Record<string, string> = {
-  no_contract: 'нет контракта раздела',
-  contract_incomplete: 'контракт не заполнен',
+  no_contract: 'нет паспорта раздела',
+  contract_incomplete: 'паспорт не заполнен',
   section_empty: 'раздел без текста',
   term_undefined: 'термин не в глоссарии',
   depends_missing: 'зависимость на удалённый раздел',
@@ -173,7 +173,7 @@ export const ASSISTANT_ACTION_LABEL: Record<AssistantAction, string> = {
 };
 
 export const ASSISTANT_ACTION_HINT: Record<AssistantAction, string> = {
-  generate_section: 'Текст раздела по контракту и эталонам стиля',
+  generate_section: 'Текст раздела по паспорту и эталонам стиля',
   rewrite_paragraph: 'Вставьте абзац — вернётся переписанный вариант',
   pick_quotes: 'Укажите утверждение — подберутся цитаты из проекта',
   critique: 'Разбор логики, противоречий и повторов',

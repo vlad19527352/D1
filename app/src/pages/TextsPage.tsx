@@ -6,6 +6,7 @@ import {
   createSection,
   createVariantFromText,
   deleteSectionCascade,
+  deleteVariant,
   saveSectionTitle,
   saveVariantText,
   splitSectionByHeadings,
@@ -93,6 +94,21 @@ export function TextsPage({ projectId }: { projectId: string }) {
       if (!variant) return;
       const created = await createNextVariant(variant);
       setActiveVariantId(created.id);
+    });
+
+  /** Удаляет выбранную версию; подтверждение — у пользователя. */
+  const removeVersion = () =>
+    runBusy(async () => {
+      if (!variant) return;
+      if ((variants ?? []).length <= 1) {
+        throw new Error('Нельзя удалить единственную версию раздела.');
+      }
+      const ok = window.confirm(
+        `Удалить версию v${variant.version}? Текст этой версии будет потерян.`,
+      );
+      if (!ok) return;
+      await deleteVariant(variant.id);
+      setActiveVariantId(null);
     });
 
   const hasChildren = (sections ?? []).some((s) => s.parentId === sectionId);
@@ -242,6 +258,7 @@ export function TextsPage({ projectId }: { projectId: string }) {
           onImportAsSectionChange={setImportAsSection}
           onSelectVariant={setActiveVariantId}
           onCreateVersion={createVersion}
+          onDeleteVersion={removeVersion}
           onImport={handleImport}
           onExport={handleExport}
           exportHint={
@@ -374,6 +391,7 @@ function VariantToolbar({
   onImportAsSectionChange,
   onSelectVariant,
   onCreateVersion,
+  onDeleteVersion,
   onImport,
   onExport,
   exportHint,
@@ -391,6 +409,7 @@ function VariantToolbar({
   onImportAsSectionChange: (value: boolean) => void;
   onSelectVariant: (id: string) => void;
   onCreateVersion: () => void;
+  onDeleteVersion: () => void;
   onImport: (file: File) => void;
   onExport: () => void;
   exportHint: string;
@@ -447,6 +466,16 @@ function VariantToolbar({
         <Button onClick={onCreateVersion} disabled={!variant || busy || locked}>
           Новая версия
         </Button>
+        {variant && variants.length > 1 && (
+          <Button
+            variant="danger"
+            onClick={onDeleteVersion}
+            disabled={busy || locked}
+            title="Удалить выбранную версию текста"
+          >
+            Удалить v{variant.version}
+          </Button>
+        )}
         <Button
           onClick={onExport}
           disabled={busy}

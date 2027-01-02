@@ -87,20 +87,20 @@ export const PROVIDERS: Record<AssistantProvider, ProviderDef> = {
   },
   perplexity: {
     id: 'perplexity',
-    label: 'Perplexity (шлюз)',
+    label: 'Perplexity (прокси)',
     description:
-      'Perplexity Agent API через шлюз LiteLLM на llm.ушаковсветло.рф: OpenAI-совместимый адрес, ключ — D1_API_KEY из .env шлюза.',
-    defaultBaseUrl: 'https://llm.ушаковсветло.рф/v1',
+      'Perplexity Agent API через PHP-прокси на текст.ушаковсветло.рф: OpenAI-совместимый адрес, ключ — client_token из config.php прокси.',
+    defaultBaseUrl: 'https://текст.ушаковсветло.рф/index.php/v1',
     defaultModel: 'low',
     models: ['low', 'medium', 'high', 'fast', 'xhigh', 'ultra'],
-    keyPlaceholder: 'D1_API_KEY из .env шлюза (sk-d1-…)',
+    keyPlaceholder: 'client_token из config.php прокси',
     requiresBaseUrl: false,
     requiresKey: true,
     usesTemperature: false,
     modelHint:
       'Уровень (low/medium/high/fast/xhigh/ultra) или id модели, например openai/gpt-6.2-sol',
     baseUrlHint:
-      'Шлюз LiteLLM: https://llm.ушаковсветло.рф/v1 (при проблемах с кириллицей — https://llm.xn--80aeamwjrexmd4d.xn--p1ai/v1)',
+      'Прокси: https://текст.ушаковсветло.рф/index.php/v1 (при проблемах с кириллицей — https://xn--e1akvbd.xn--80aeamwjrexmd4d.xn--p1ai/index.php/v1)',
     stream: streamOpenAI,
     test: testOpenAI,
   },

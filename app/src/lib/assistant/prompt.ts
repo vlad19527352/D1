@@ -27,6 +27,8 @@ const LIMITS = {
   glossary: 1500,
   claims: 1200,
   text: 4000,
+  /** Уже написанная часть раздела при «Продолжить»: почти без обрезки. */
+  continuation: 30000,
   sources: 2500,
   quotes: 2500,
   promptLog: 12000,
@@ -53,7 +55,7 @@ export interface PromptContext {
   quotes: Quote[];
 }
 
-/** Загружает всё, что нужно для промпта: проект, раздел, контракт, план, эталоны, глоссарий. */
+/** Загружает всё, что нужно для промпта: проект, раздел, паспорт, план, эталоны, глоссарий. */
 export async function loadPromptContext(
   projectId: string,
   sectionId: string | null,
@@ -232,6 +234,8 @@ export interface PromptOptions {
   maxWords?: number;
   /** Число абзацев для generate_section (по умолчанию 6). */
   paragraphs?: number;
+  /** Текст, который модель уже написала: режим «Продолжить» (дописать, не повторяя). */
+  previousOutput?: string;
 }
 
 /**
@@ -264,12 +268,30 @@ export function buildPrompt(
         user += `\nОбъём: строго по плану подраздела — суммарно ${totals.minWords}–${totals.maxWords} слов.${limit}`;
         user +=
           '\nПиши пункт за пунктом по плану, каждый пункт начинай заголовком «### N. Название» и держи его объём в пределах ±10 %. Не сокращай и не резюмируй — давай полный текст раздела.';
+        const withMethods = ctx.plan.items.filter((item) => (item.methods?.length ?? 0) > 0);
+        if (withMethods.length > 0) {
+          const list = withMethods
+            .map((item) => `${item.code ? `${item.code}. ` : ''}${item.methods!.join(', ')}`)
+            .join('; ');
+          user +=
+            `\nМетоды по пунктам плана (применяй каждый в своём пункте и назови в тексте явно): ${list}.`;
+        }
       } else {
         user += `\nОбъём: от ${minWords} до ${maxWords} слов, ${paragraphs} абзацев по 150–250 слов. Не сокращай и не резюмируй — давай полный текст раздела.`;
       }
       user += '\nКаждый абзац — одна законченная мысль с проверяемым утверждением или фактом.';
       if (userInput) user += `\nУточнение исполнителя: ${userInput}`;
-      if (ctx.latestText.trim()) {
+      const previous = (options.previousOutput ?? '').trim();
+      if (previous) {
+        user +=
+          '\nПродолжи этот текст с того места, где он обрывается: напиши только новую часть, не повторяя уже написанное, тем же стилем и в той же структуре плана.';
+        extra = [
+          `УЖЕ НАПИСАННАЯ ЧАСТЬ РАЗДЕЛА (продолжай её, не пересказывай):\n${cut(
+            previous,
+            LIMITS.continuation,
+          )}`,
+        ];
+      } else if (ctx.latestText.trim()) {
         extra = [
           `ТЕКУЩИЙ ТЕКСТ РАЗДЕЛА (учти, но не повторяй дословно):\n${cut(
             ctx.latestText,
@@ -317,7 +339,7 @@ export function buildPrompt(
     case 'critique': {
       user = `Проведи критический разбор текста раздела. ${sectionHeader(ctx)}`;
       user +=
-        '\nНайди: логические разрывы, противоречия с контрактом и утверждениями, повторы, неподтверждённые тезисы, отклонения от терминологии.';
+        '\nНайди: логические разрывы, противоречия с паспортом и утверждениями, повторы, неподтверждённые тезисы, отклонения от терминологии.';
       if (userInput) user += `\nОсобое внимание: ${userInput}`;
       if (ctx.latestText.trim()) {
         extra = [`ТЕКСТ РАЗДЕЛА:\n${cut(ctx.latestText, LIMITS.text)}`];

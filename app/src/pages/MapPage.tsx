@@ -8,7 +8,7 @@ import { useAsyncAction } from '../lib/hooks';
 import { SUPERVISOR_STATUS_LABEL, SUPERVISOR_STATUS_TONE } from '../lib/labels';
 
 /**
- * Карта документа: контракт каждого раздела (цель, тезис, обещания, термины,
+ * Карта документа: паспорт каждого раздела (цель, тезис, обещания, термины,
  * зависимости) — источник истины для проверки логической целостности.
  */
 export function MapPage({ projectId }: { projectId: string }) {
@@ -22,7 +22,7 @@ export function MapPage({ projectId }: { projectId: string }) {
   if (sections.length === 0) {
     return (
       <EmptyState title="Карта документа пуста">
-        Создайте разделы на вкладке «Тексты» — для каждого раздела здесь появится контракт:
+        Создайте разделы на вкладке «Тексты» — для каждого раздела здесь появится паспорт:
         цель, главный тезис, обещания, термины и логические связи.
       </EmptyState>
     );
@@ -38,11 +38,11 @@ export function MapPage({ projectId }: { projectId: string }) {
           <div>
             <p className="text-xs uppercase tracking-wide text-slate-500">Карта документа</p>
             <p className="text-sm text-slate-300">
-              Контракты разделов: {withContract} из {sections.length}
+              Паспорта разделов: {withContract} из {sections.length}
             </p>
           </div>
           <p className="ml-auto max-w-lg text-xs leading-5 text-slate-500">
-            Контракт — источник истины: проверка логики сверяет с ним текст и утверждения.
+            Паспорт — источник истины: проверка логики сверяет с ним текст и утверждения.
             После любого изменения текста раздел помечается как требующий повторной проверки.
           </p>
         </div>
@@ -149,11 +149,11 @@ function ContractCard({
           <SupervisorBadge status={section.supervisorStatus ?? 'none'} outdated={supervisorOutdated(section)} />
           {needsRecheck(section) && <Badge tone="warn">требует проверки</Badge>}
           <Button className="ml-auto" disabled={busy} onClick={onEnsure}>
-            Создать контракт
+            Создать паспорт
           </Button>
         </div>
         <p className="mt-2 text-xs text-slate-500">
-          Контракта пока нет: проверка логики отметит раздел как неподготовленный.
+          Паспорта пока нет: проверка логики отметит раздел как неподготовленный.
         </p>
         <SupervisorControls section={section} />
       </div>
@@ -194,7 +194,7 @@ function ContractCard({
         {contract.approved ? (
           <Badge tone="ok">утверждён</Badge>
         ) : (
-          <Badge tone="neutral">черновик контракта</Badge>
+          <Badge tone="neutral">черновик паспорта</Badge>
         )}
         <SupervisorBadge status={section.supervisorStatus ?? 'none'} outdated={supervisorOutdated(section)} />
         {needsRecheck(section) && <Badge tone="warn">требует проверки</Badge>}

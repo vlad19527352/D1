@@ -14,7 +14,7 @@ const TABS: { key: TabKey; label: string; hint: string }[] = [
   { key: 'sources', label: 'Литература', hint: 'Источники, DOI, BibTeX' },
   { key: 'search', label: 'Поиск', hint: 'OpenAlex, Crossref' },
   { key: 'quotes', label: 'Цитаты', hint: 'Выдержки и привязка' },
-  { key: 'map', label: 'Карта', hint: 'Контракты разделов и связи документа' },
+  { key: 'map', label: 'Карта', hint: 'Паспорта разделов и связи документа' },
   { key: 'logic', label: 'Логика', hint: 'Сквозная проверка и шлюз' },
   { key: 'checks', label: 'Сверка', hint: 'Ссылки без источника и источники без ссылок' },
   { key: 'assistant', label: 'Ассистент', hint: 'Работа, инструкции, провайдер, профиль' },

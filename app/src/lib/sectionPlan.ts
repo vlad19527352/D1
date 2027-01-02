@@ -354,6 +354,8 @@ export interface PlanSummary {
   limitPages: number | null;
   minWords: number;
   maxWords: number;
+  /** Сколько пунктов плана имеют заданные методы. */
+  itemsWithMethods: number;
 }
 
 /** Короткая сводка плана для интерфейса. */
@@ -375,6 +377,7 @@ export function planSummary(plan: SectionPlan): PlanSummary {
     limitPages: plan.maxPages,
     minWords: totals.minWords,
     maxWords: totals.maxWords,
+    itemsWithMethods: plan.items.filter((item) => (item.methods?.length ?? 0) > 0).length,
   };
 }
 
@@ -397,12 +400,98 @@ function formatWordRange(range: WordRange): string {
     : `${range.minWords}–${range.maxWords} слов`;
 }
 
+/**
+ * Разбирает список методов параграфа: по строке на метод.
+ * Принимает «• метод», «- метод», «1) метод», markdown-таблицу «| • | метод |»,
+ * несколько методов в одной строке через запятую/точку с запятой.
+ */
+export function parseMethodsText(raw: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const line of raw.replace(/\r\n?/g, '\n').split('\n')) {
+    let value = line.trim();
+    if (!value) continue;
+    // markdown-таблица: «| • | метод |» → берём самую длинную ячейку
+    if (value.startsWith('|')) {
+      const cells = value
+        .split('|')
+        .map((cell) => stripMethodMarkers(cell))
+        .filter((cell) => cell.length > 0 && !isSeparatorRow(cell));
+      value = cells.sort((a, b) => b.length - a.length)[0] ?? '';
+    }
+    value = stripMethodMarkers(value);
+    if (!value) continue;
+    for (const part of value.split(/[;\n]| — /)) {
+      const method = stripMethodMarkers(part).replace(/[.;, ]+$/u, '');
+      if (!method) continue;
+      const key = method.toLowerCase().replace(/ё/g, 'е');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(method);
+    }
+  }
+  return out;
+}
+
+/** Маркеры списка в начале строки: «• », «- », «1) ». */
+const METHOD_MARKERS = new Set(['•', '·', '▪', '◦', '-', '–', '—', '*', '‣']);
+
+function stripMethodMarkers(raw: string): string {
+  let value = raw.trim();
+  for (;;) {
+    const numbered = value.replace(/^\d+[.)][ \t]*/, '');
+    if (numbered !== value) {
+      value = numbered.trimStart();
+      continue;
+    }
+    if (value.length > 0 && METHOD_MARKERS.has(value[0])) {
+      value = value.slice(1).trimStart();
+      continue;
+    }
+    return value;
+  }
+}
+
+/** Строка-разделитель markdown-таблицы («---», «:---:»). */
+function isSeparatorRow(value: string): boolean {
+  for (const ch of value) {
+    if (ch !== '-' && ch !== ':' && ch !== ' ') return false;
+  }
+  return true;
+}
+
+/** Строка списка методов для хранения в поле редактора. */
+export function methodsToText(methods: string[] | undefined): string {
+  return (methods ?? []).map((method) => `• ${method}`).join('\n');
+}
+
+/** Методы пункта в одну строку: «сравнительно-правовой анализ; экспертный опрос». */
+export function methodsToInline(methods: string[] | undefined): string {
+  return (methods ?? []).join('; ');
+}
+
+/** Разбирает методы из одной строки: разделители «;», «,», перенос строки. */
+export function parseMethodsInline(raw: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const part of raw.split(/[;,\n]/)) {
+    const method = stripMethodMarkers(part).replace(/[.;, ]+$/u, '');
+    if (!method) continue;
+    const key = method.toLowerCase().replace(/ё/g, 'е');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(method);
+  }
+  return out;
+}
+
 export const PLAN_FORMAT_RULES = [
   'ФОРМАТ ОТВЕТА ПО ПЛАНУ:',
   '- каждый пункт верхнего уровня начинай отдельной строкой-заголовком «### <номер>. Название пункта» — номер строго как в плане (например, «### 2.1.1. Правовой анализ…»);',
   '- для пункта без номера — «### Название пункта» (например, «### Выводы по параграфу 2.1.»);',
   '- подпункты раскрывай внутри своего пункта в указанном порядке, без заголовков «###»;',
   `- объём каждого пункта держи в пределах ±${Math.round(PLAN_TOLERANCE * 100)} % от указанного;`,
+  '- если для пункта указаны методы — примени каждый из них именно в этом пункте и назови метод в тексте явно; не переноси методы одного пункта в другой;',
   '- не пропускай пункты плана и не добавляй новых.',
 ].join('\n');
 
@@ -414,12 +503,20 @@ export function planPromptBlock(plan: SectionPlan, tolerancePct?: number): strin
     `ПЛАН ПОДРАЗДЕЛА (обязательная структура; 1 страница ≈ ${plan.wordsPerPage} слов):`,
   ];
 
+  const methods = plan.methods ?? [];
+  if (methods.length > 0) {
+    lines.push(`МЕТОДЫ ПАРАГРАФА (применяй именно их, называй в тексте явно):`);
+    for (const method of methods) lines.push(`- ${method}`);
+  }
+
   for (const entry of top) {
     const prefix = entry.item.code ? `${entry.item.code}. ` : '';
     const range = entry.range
       ? ` — ${formatWordRange(entry.range)}${formatPages(entry.item.pagesMin, entry.item.pagesMax)}`
       : '';
-    lines.push(`${prefix}${entry.item.title}${range}`);
+    const itemMethods = entry.item.methods ?? [];
+    const methodsText = itemMethods.length > 0 ? `; методы: ${itemMethods.join(', ')}` : '';
+    lines.push(`${prefix}${entry.item.title}${range}${methodsText}`);
     for (const child of entry.children) {
       const childRange = itemWordRange(child, plan.wordsPerPage);
       const childText = childRange

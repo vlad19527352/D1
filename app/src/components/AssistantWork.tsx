@@ -131,18 +131,25 @@ export function AssistantWork({ projectId }: { projectId: string }) {
     [plan, action, output],
   );
 
-  const send = async () => {
+  /**
+   * Отправка запроса. `continueFrom` — текст, который модель уже написала:
+   * включается в промпт, а новый ответ дописывается к нему.
+   */
+  const send = async (continueFrom?: string, inputOverride?: string) => {
     if (!canSend || !settings || !sectionId || !provider) return;
+    const base = (continueFrom ?? '').trimEnd();
+    const userInput = inputOverride ?? input;
     setStreaming(true);
     setError('');
     setNote('');
-    setOutput('');
+    setOutput(base);
     setCurrentRunId(null);
 
     const controller = new AbortController();
     abortRef.current = controller;
 
-    let full = '';
+    let added = '';
+    let full = base;
     let logText = '';
     let status: AssistantRunStatus = 'done';
     let errMsg = '';
@@ -150,11 +157,12 @@ export function AssistantWork({ projectId }: { projectId: string }) {
 
     try {
       const ctx = await loadPromptContext(projectId, sectionId);
-      const built = buildPrompt(ctx, action, input, {
+      const built = buildPrompt(ctx, action, userInput, {
         instructions: activeInstructions(instructions ?? [], action, sectionId),
         minWords: settings.minWords ?? 1000,
         maxWords: settings.maxWords ?? 1500,
         paragraphs: settings.paragraphs ?? 6,
+        previousOutput: base || undefined,
       });
       logText = built.logText;
       promptRef.current = logText;
@@ -171,7 +179,8 @@ export function AssistantWork({ projectId }: { projectId: string }) {
         controller.signal,
       )) {
         if (chunk.type === 'delta') {
-          full += chunk.text;
+          added += chunk.text;
+          full = base ? `${base}\n\n${added}` : added;
           setOutput(full);
         } else {
           tokens = chunk.tokens;
@@ -394,11 +403,12 @@ export function AssistantWork({ projectId }: { projectId: string }) {
           )}
           {tooShort && action === 'generate_section' && (
             <Button
-              disabled={busy}
+              disabled={busy || !canSend}
+              title="Модель допишет текст с того места, где он оборвался; уже написанное сохранится"
               onClick={() => {
-                setInput(
-                  `Продолжи текст до ${minWords}–${settings?.maxWords ?? 1500} слов, сохранив структуру и стиль. Напиши только продолжение, без повторения уже написанного.`,
-                );
+                const prompt = `Продолжи текст до ${minWords}–${settings?.maxWords ?? 1500} слов, сохранив структуру и стиль. Напиши только продолжение, без повторения уже написанного.`;
+                setInput(prompt);
+                void send(output, prompt);
               }}
             >
               Продолжить
